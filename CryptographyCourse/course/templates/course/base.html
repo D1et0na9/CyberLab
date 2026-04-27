@@ -1,0 +1,149 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Криптография — Курс{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,300;0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{% static 'course/css/main.css' %}?v=4">
+    {% block extra_css %}{% endblock %}
+</head>
+<body>
+    <header class="top-header">
+        <a class="top-header-brand" href="/">
+            <div class="brand-icon">C</div>
+            <span>Криптография</span>
+        </a>
+        <nav class="top-header-nav">
+            {% if user.is_authenticated %}
+            <a href="{% url 'profile' %}" class="user-avatar" title="{{ user.username }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                    <circle cx="12" cy="7" r="4"/>
+                </svg>
+            </a>
+            {% else %}
+            <a href="{% url 'login' %}">Войти</a>
+            <a href="{% url 'register' %}" class="auth-nav-register">Зарегистрироваться</a>
+            {% endif %}
+        </nav>
+    </header>
+
+    {% block content %}{% endblock %}
+
+    <script>
+        window.CSRF_TOKEN = '{{ csrf_token }}';
+        window.IS_AUTHENTICATED = {% if user.is_authenticated %}true{% else %}false{% endif %};
+        window.currentSection = null;
+    </script>
+
+    {% block extra_js %}{% endblock %}
+
+    {% if user.is_authenticated %}
+    <script>
+    (function() {
+        var EVENTS_URL = '/api/events/';
+        var queue = [];
+        var sessionStart = Date.now();
+        var currentSection = null;
+        var sectionEnterTime = null;
+        var maxScrollDepth = 0;
+        var csrfToken = '{{ csrf_token }}';
+
+        function sendEvents(events, beacon) {
+            if (!events.length) return;
+            var body = JSON.stringify(events);
+            if (beacon && navigator.sendBeacon) {
+                var blob = new Blob([body], {type: 'application/json'});
+                navigator.sendBeacon(EVENTS_URL, blob);
+            } else {
+                fetch(EVENTS_URL, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken},
+                    body: body
+                });
+            }
+        }
+
+        function flushQueue(beacon) {
+            if (queue.length) {
+                sendEvents(queue, beacon);
+                queue = [];
+            }
+        }
+
+        // Сессия
+        queue.push({event_type: 'session_start', payload: {}});
+
+        // Просмотр раздела — вызывается из navigation.js
+        window.trackSectionView = function(sectionId) {
+            // Закрыть предыдущий раздел
+            if (currentSection && sectionEnterTime) {
+                var duration = Math.round((Date.now() - sectionEnterTime) / 1000);
+                queue.push({
+                    event_type: 'section_view',
+                    section_id: currentSection,
+                    payload: {duration_seconds: duration, scroll_depth: maxScrollDepth}
+                });
+            }
+            currentSection = sectionId;
+            window.currentSection = sectionId;
+            sectionEnterTime = Date.now();
+            maxScrollDepth = 0;
+        };
+
+        // Глубина скролла
+        var contentWrapper = document.getElementById('content-wrapper');
+        if (contentWrapper) {
+            contentWrapper.addEventListener('scroll', function() {
+                var el = contentWrapper;
+                if (el.scrollHeight <= el.clientHeight) { maxScrollDepth = 100; return; }
+                var depth = Math.round(el.scrollTop / (el.scrollHeight - el.clientHeight) * 100);
+                if (depth > maxScrollDepth) maxScrollDepth = depth;
+            });
+        }
+
+        // Playground
+        window.trackPlaygroundRun = function(params) {
+            queue.push({
+                event_type: 'playground_run',
+                section_id: currentSection || '',
+                payload: params
+            });
+        };
+
+        // Ассистент
+        window.trackAssistantQuestion = function(question) {
+            queue.push({
+                event_type: 'assistant_question',
+                section_id: currentSection || '',
+                payload: {question: question}
+            });
+        };
+
+        // Отправка каждые 30 секунд
+        setInterval(function() { flushQueue(false); }, 30000);
+
+        // Завершение сессии
+        window.addEventListener('beforeunload', function() {
+            // Закрыть текущий раздел
+            if (currentSection && sectionEnterTime) {
+                var duration = Math.round((Date.now() - sectionEnterTime) / 1000);
+                queue.push({
+                    event_type: 'section_view',
+                    section_id: currentSection,
+                    payload: {duration_seconds: duration, scroll_depth: maxScrollDepth}
+                });
+            }
+            var totalDuration = Math.round((Date.now() - sessionStart) / 1000);
+            queue.push({event_type: 'session_end', payload: {duration_seconds: totalDuration}});
+            flushQueue(true);
+        });
+    })();
+    </script>
+    {% endif %}
+</body>
+</html>

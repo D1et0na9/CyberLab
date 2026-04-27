@@ -1,0 +1,58 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'course/css/magma_playground.css' %}">
+
+<div class="magma-playground">
+    <div class="magma-playground-header">
+        <span class="mp-icon">&#128272;</span>
+        Magma Playground
+    </div>
+    <div class="magma-playground-body">
+        <div class="mp-field">
+            <label for="mp-text">Текст</label>
+            <textarea id="mp-text" placeholder="Введите текст для шифрования или hex для расшифрования..."></textarea>
+        </div>
+
+        <div class="mp-field">
+            <label for="mp-key">Ключ (256 бит, hex)</label>
+            <input type="text" id="mp-key"
+                   value="ffeeddccbbaa99887766554433221100f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+                   maxlength="64">
+            <span class="mp-hint">64 hex-символа = 256 бит</span>
+        </div>
+
+        <div class="mp-field">
+            <label>Режим</label>
+            <div class="mp-modes">
+                <label><input type="radio" name="mp-mode" value="ECB" checked><span>ECB</span></label>
+                <label><input type="radio" name="mp-mode" value="CBC"><span>CBC</span></label>
+                <label><input type="radio" name="mp-mode" value="CTR"><span>CTR</span></label>
+            </div>
+        </div>
+
+        <div class="mp-buttons">
+            <button class="mp-btn mp-btn-encrypt" id="mp-btn-encrypt">Зашифровать</button>
+            <button class="mp-btn mp-btn-decrypt" id="mp-btn-decrypt">Расшифровать</button>
+        </div>
+
+        <div class="mp-loading" id="mp-loading">
+            <div class="mp-spinner"></div>
+            <span>Обработка...</span>
+        </div>
+
+        <div class="mp-error" id="mp-error"></div>
+
+        <div class="mp-result" id="mp-result">
+            <div class="mp-result-label">Результат (hex):</div>
+            <div class="mp-hex-output" id="mp-hex-output"></div>
+            <div class="mp-text-output" id="mp-text-output" style="display:none;"></div>
+        </div>
+    </div>
+
+    <div class="mp-info">
+        <span>Блок: <strong id="mp-info-block">64 бит</strong></span>
+        <span>Ключ: <strong id="mp-info-key">256 бит</strong></span>
+        <span>Режим: <strong id="mp-info-mode">ECB</strong></span>
+    </div>
+</div>
+
+<script src="{% static 'course/js/magma_playground.js' %}"></script>

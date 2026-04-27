@@ -1,0 +1,360 @@
+{% extends "course/base.html" %}
+{% load static %}
+
+{% block content %}
+    <div class="layout">
+        <nav class="sidebar">
+            <div class="sidebar-title">
+                <a class="sidebar-title-link" onclick="showWelcome()">Содержание курса</a>
+            </div>
+            {% for section in sections %}
+            <div class="nav-section" id="nav-{{ section.id }}">
+                <a class="nav-section-header" onclick="toggleSection('{{ section.id }}', this)">
+                    <span class="nav-section-number">{{ section.number }}</span>
+                    {{ section.title }}
+                    <span class="chevron">&#9654;</span>
+                </a>
+                <div class="nav-children">
+                    {% for child in section.children %}
+                    <a data-target="{{ child.id }}" onclick="showSection('{{ child.id }}', this)">{{ child.number }} {{ child.title }}</a>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endfor %}
+        </nav>
+
+        <div class="content-wrapper" id="content-wrapper">
+            <main class="content" id="content-area">
+                {% for section in sections %}
+                {% for child in section.children %}
+                <div class="section-block" id="section-{{ child.id }}">
+                    <h1>{{ child.number }} {{ child.title }}</h1>
+                    <p>{{ child.content|safe }}</p>
+                    {% if child.has_playground %}
+                    {% include "course/magma_playground.html" %}
+                    {% endif %}
+                </div>
+                {% endfor %}
+                {% endfor %}
+
+                <div class="section-block visible" id="section-welcome">
+                    <div class="welcome-hero">
+                        <div class="welcome-hero-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                            </svg>
+                        </div>
+                        <h1>Курс по криптографии</h1>
+                        <p class="welcome-hero-desc">
+                            Изучите основы криптографии по ГОСТ: от классических алгоритмов симметричного шифрования
+                            до современных стандартов.
+                        </p>
+                    </div>
+
+                    <h2 class="welcome-section-title">Разделы курса</h2>
+
+                    <div class="welcome-units">
+                        {% for section in sections %}
+                        <a class="welcome-unit-card" onclick="goToSection('{{ section.id }}')">
+                            <div class="welcome-unit-number">{{ section.number }}</div>
+                            <div class="welcome-unit-body">
+                                <h3>{{ section.title }}</h3>
+                                <p>{{ section.description }}</p>
+                            </div>
+                            <div class="welcome-unit-arrow">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <polyline points="9 18 15 12 9 6"/>
+                                </svg>
+                            </div>
+                        </a>
+                        {% endfor %}
+                    </div>
+                </div>
+            </main>
+        </div>
+
+        <aside class="right-panel">
+            <div class="chat-section">
+                <div class="chat-label">Ассистент</div>
+                <div class="chat-messages" id="chat-messages"></div>
+                <form class="chat-form" id="chat-form">
+                    <input type="text" placeholder="Задайте вопрос..." id="chat-input" autocomplete="off">
+                    <button type="submit">&#10148;</button>
+                </form>
+            </div>
+        </aside>
+    </div>
+
+    <button type="button" class="ai-selection-btn" id="ai-selection-btn" aria-label="Спросить у ИИ">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+        </svg>
+        Спросить у ИИ
+    </button>
+{% endblock %}
+
+{% block extra_js %}
+    <script>
+    function showSection(id, el) {
+        document.querySelectorAll('.section-block').forEach(b => b.classList.remove('visible'));
+        const target = document.getElementById('section-' + id);
+        if (target) target.classList.add('visible');
+
+        document.querySelectorAll('.sidebar a').forEach(a => a.classList.remove('active'));
+        el.classList.add('active');
+
+        const parentSection = el.closest('.nav-section');
+        if (parentSection) {
+            parentSection.classList.add('expanded');
+            const header = parentSection.querySelector('.nav-section-header');
+            if (header) header.classList.add('active');
+        }
+        document.getElementById('content-wrapper').scrollTop = 0;
+
+        window.currentSection = id;
+        if (typeof trackSectionView === 'function') trackSectionView(id);
+    }
+
+    function toggleSection(id, el) {
+        const navSection = document.getElementById('nav-' + id);
+        if (!navSection) return;
+        navSection.classList.toggle('expanded');
+    }
+
+    function showWelcome() {
+        document.querySelectorAll('.section-block').forEach(b => b.classList.remove('visible'));
+        const welcome = document.getElementById('section-welcome');
+        if (welcome) welcome.classList.add('visible');
+
+        document.querySelectorAll('.sidebar a').forEach(a => a.classList.remove('active'));
+        document.querySelectorAll('.nav-section-header').forEach(h => h.classList.remove('active'));
+        document.getElementById('content-wrapper').scrollTop = 0;
+    }
+
+    function goToSection(sectionId) {
+        const navSection = document.getElementById('nav-' + sectionId);
+        if (!navSection) return;
+        navSection.classList.add('expanded');
+
+        const firstChild = navSection.querySelector('.nav-children a');
+        if (firstChild) {
+            const targetId = firstChild.getAttribute('data-target');
+            showSection(targetId, firstChild);
+        }
+    }
+
+    // Чат ассистента
+    (function() {
+        const form = document.getElementById('chat-form');
+        const input = document.getElementById('chat-input');
+        const messages = document.getElementById('chat-messages');
+        const submitBtn = form.querySelector('button[type="submit"]');
+        const STEP_DELAY_MS = 1200;
+        let busy = false;
+
+        function addMessage(text, sender) {
+            const msg = document.createElement('div');
+            msg.className = 'chat-msg chat-msg-' + sender;
+            msg.textContent = text;
+            messages.appendChild(msg);
+            messages.scrollTop = messages.scrollHeight;
+            return msg;
+        }
+
+        function addTyping() {
+            const msg = document.createElement('div');
+            msg.className = 'chat-msg chat-msg-assistant chat-msg-typing';
+            msg.innerHTML = '<span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span>';
+            messages.appendChild(msg);
+            messages.scrollTop = messages.scrollHeight;
+            return msg;
+        }
+
+        function addStep(text) {
+            const msg = document.createElement('div');
+            msg.className = 'chat-msg chat-msg-assistant chat-msg-step';
+            msg.textContent = text;
+            messages.appendChild(msg);
+            messages.scrollTop = messages.scrollHeight;
+        }
+
+        function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+        async function runPlaygroundFromAssistant(pg) {
+            const visibleSection = document.querySelector('.section-block.visible');
+            const playground = visibleSection ? visibleSection.querySelector('.magma-playground') : null;
+            if (!playground) {
+                addStep('На этой странице нет калькулятора — показываю только результат.');
+                return;
+            }
+
+            const textEl = playground.querySelector('#mp-text');
+            const keyEl = playground.querySelector('#mp-key');
+            const modeEls = playground.querySelectorAll('input[name="mp-mode"]');
+            const btn = playground.querySelector(
+                pg.action === 'decrypt' ? '#mp-btn-decrypt' : '#mp-btn-encrypt'
+            );
+            if (!textEl || !btn) return;
+
+            playground.scrollIntoView({behavior: 'smooth', block: 'center'});
+            playground.classList.add('mp-highlight');
+            await sleep(400);
+
+            textEl.value = pg.text || '';
+            if (pg.key && keyEl) keyEl.value = pg.key;
+            if (pg.mode) {
+                modeEls.forEach(r => { r.checked = r.value === pg.mode; });
+            }
+            await sleep(500);
+            btn.click();
+            await sleep(800);
+            playground.classList.remove('mp-highlight');
+        }
+
+        function setBusy(state) {
+            busy = state;
+            input.disabled = state;
+            submitBtn.disabled = state;
+        }
+
+        form.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            if (busy) return;
+            const text = input.value.trim();
+            if (!text) return;
+
+            addMessage(text, 'user');
+            input.value = '';
+
+            if (!window.IS_AUTHENTICATED) {
+                addMessage('Чтобы задать вопрос ассистенту, войдите в аккаунт.', 'assistant');
+                return;
+            }
+
+            if (typeof trackAssistantQuestion === 'function') {
+                trackAssistantQuestion(text);
+            }
+
+            setBusy(true);
+            const typing = addTyping();
+
+            try {
+                const resp = await fetch('/api/chat/', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': window.CSRF_TOKEN,
+                    },
+                    body: JSON.stringify({
+                        message: text,
+                        section_id: window.currentSection || '',
+                    }),
+                });
+
+                const data = await resp.json().catch(() => ({}));
+                typing.remove();
+
+                if (!resp.ok) {
+                    addMessage(data.text || 'Произошла ошибка. Попробуйте ещё раз.', 'assistant');
+                    return;
+                }
+
+                if (Array.isArray(data.steps) && data.steps.length) {
+                    for (const step of data.steps) {
+                        addStep(step.text);
+                        await sleep(STEP_DELAY_MS);
+                    }
+                }
+
+                if (data.playground && typeof MagmaPlayground !== 'undefined') {
+                    await runPlaygroundFromAssistant(data.playground);
+                }
+
+                if (data.text) {
+                    addMessage(data.text, 'assistant');
+                }
+            } catch (err) {
+                typing.remove();
+                addMessage('Сеть недоступна. Попробуйте ещё раз.', 'assistant');
+            } finally {
+                setBusy(false);
+                input.focus();
+            }
+        });
+    })();
+
+    // Контекстная кнопка «Спросить у ИИ» над выделенным текстом
+    (function() {
+        const btn = document.getElementById('ai-selection-btn');
+        const input = document.getElementById('chat-input');
+        const chatForm = document.getElementById('chat-form');
+        if (!btn || !input || !chatForm) return;
+
+        const MIN_WORDS = 2;
+        const MAX_CHARS = 500;
+        let savedText = '';
+
+        function wordCount(s) {
+            return s.trim().split(/\s+/).filter(Boolean).length;
+        }
+
+        function hide() {
+            btn.classList.remove('visible');
+            savedText = '';
+        }
+
+        function updateFromSelection() {
+            const sel = window.getSelection();
+            if (!sel || sel.isCollapsed || sel.rangeCount === 0) { hide(); return; }
+
+            const text = sel.toString().trim();
+            if (!text || text.length > MAX_CHARS || wordCount(text) < MIN_WORDS) { hide(); return; }
+
+            // Не показывать, если выделение внутри самой кнопки или внутри инпута чата
+            const anchor = sel.anchorNode;
+            if (anchor && anchor.nodeType === 1 && anchor.closest && anchor.closest('.ai-selection-btn')) { hide(); return; }
+            if (anchor && anchor.parentElement && anchor.parentElement.closest('.chat-form')) { hide(); return; }
+
+            const rect = sel.getRangeAt(0).getBoundingClientRect();
+            if (!rect || (rect.width === 0 && rect.height === 0)) { hide(); return; }
+
+            savedText = text;
+            btn.style.left = (rect.left + rect.width / 2) + 'px';
+            btn.style.top = rect.top + 'px';
+            btn.classList.add('visible');
+        }
+
+        document.addEventListener('mouseup', function() {
+            setTimeout(updateFromSelection, 0);
+        });
+        document.addEventListener('keyup', function(e) {
+            if (e.shiftKey || ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)) {
+                setTimeout(updateFromSelection, 0);
+            }
+        });
+        document.addEventListener('selectionchange', function() {
+            const sel = window.getSelection();
+            if (!sel || sel.isCollapsed) hide();
+        });
+        document.addEventListener('mousedown', function(e) {
+            if (e.target.closest && e.target.closest('.ai-selection-btn')) return;
+            hide();
+        });
+        window.addEventListener('scroll', hide, true);
+        window.addEventListener('resize', hide);
+
+        btn.addEventListener('mousedown', function(e) { e.preventDefault(); });
+        btn.addEventListener('click', function() {
+            if (!savedText) return;
+            const prompt = 'Объясни проще: "' + savedText + '"';
+            input.value = prompt;
+            input.focus();
+            const len = input.value.length;
+            try { input.setSelectionRange(len, len); } catch (_) {}
+            hide();
+            window.getSelection().removeAllRanges();
+        });
+    })();
+    </script>
+{% endblock %}

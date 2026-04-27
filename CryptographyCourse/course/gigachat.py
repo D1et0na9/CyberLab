@@ -1,0 +1,366 @@
+import os
+import re
+import ssl
+import time
+import uuid
+import json
+import threading
+import urllib.request
+import urllib.parse
+import urllib.error
+
+from django.conf import settings
+
+from .content import SECTIONS
+
+
+GIGACHAT_OAUTH_URL = 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth'
+GIGACHAT_API_URL = 'https://gigachat.devices.sberbank.ru/api/v1/chat/completions'
+GIGACHAT_SCOPE = 'GIGACHAT_API_PERS'
+GIGACHAT_MODEL = 'GigaChat'
+
+_REFUSAL = 'По данному вопросу я не могу ответить вам'
+
+_token_lock = threading.Lock()
+_token_cache = {'access_token': None, 'expires_at': 0}
+
+
+def _ssl_context():
+    # Сбер использует собственный корневой сертификат «Минцифры».
+    # На время разработки допускаем отключение проверки, но оставляем
+    # возможность подложить кастомный CA через настройку.
+    ca_bundle = getattr(settings, 'GIGACHAT_CA_BUNDLE', None)
+    if ca_bundle and os.path.exists(ca_bundle):
+        return ssl.create_default_context(cafile=ca_bundle)
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def _auth_key():
+    key = os.environ.get('GIGACHAT_AUTH_KEY') or getattr(settings, 'GIGACHAT_AUTH_KEY', None)
+    if not key:
+        raise RuntimeError('GIGACHAT_AUTH_KEY не задан в окружении')
+    return key
+
+
+def _get_access_token():
+    now = time.time()
+    with _token_lock:
+        if _token_cache['access_token'] and _token_cache['expires_at'] - 30 > now:
+            return _token_cache['access_token']
+
+        body = urllib.parse.urlencode({'scope': GIGACHAT_SCOPE}).encode('utf-8')
+        req = urllib.request.Request(
+            GIGACHAT_OAUTH_URL,
+            data=body,
+            method='POST',
+            headers={
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'Accept': 'application/json',
+                'RqUID': str(uuid.uuid4()),
+                'Authorization': f'Basic {_auth_key()}',
+            },
+        )
+        with urllib.request.urlopen(req, context=_ssl_context(), timeout=20) as resp:
+            payload = json.loads(resp.read().decode('utf-8'))
+
+        _token_cache['access_token'] = payload['access_token']
+        # expires_at приходит в миллисекундах
+        expires_ms = payload.get('expires_at', 0)
+        _token_cache['expires_at'] = expires_ms / 1000 if expires_ms > 10 ** 11 else now + 1500
+        return _token_cache['access_token']
+
+
+def _strip_html(html: str) -> str:
+    text = re.sub(r'<[^>]+>', ' ', html or '')
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text
+
+
+def find_section(section_id: str):
+    if not section_id:
+        return None
+    for section in SECTIONS:
+        if section.get('id') == section_id:
+            return section
+        for child in section.get('children', []) or []:
+            if child.get('id') == section_id:
+                return {'parent': section, **child}
+    return None
+
+
+def build_section_context(section) -> str:
+    if not section:
+        return ''
+    title = section.get('title', '')
+    number = section.get('number', '')
+    content_text = _strip_html(section.get('content', ''))
+    parent = section.get('parent')
+    parent_title = parent.get('title', '') if parent else ''
+
+    parts = []
+    if parent_title:
+        parts.append(f'Раздел курса: {parent_title}.')
+    parts.append(f'Подраздел {number} «{title}».')
+    if content_text:
+        parts.append('Содержимое подраздела:\n' + content_text)
+    return '\n'.join(parts)
+
+
+MAGMA_TOOL = {
+    'function': {
+        'name': 'magma_cipher',
+        'description': (
+            'Шифрует или расшифровывает текст алгоритмом Магма (ГОСТ 34.12-2015). '
+            'Вызывай только когда пользователь явно просит продемонстрировать шифрование/расшифрование '
+            'конкретного текста или когда пример уместен в текущем подразделе.'
+        ),
+        'parameters': {
+            'type': 'object',
+            'properties': {
+                'text': {
+                    'type': 'string',
+                    'description': 'Текст для шифрования (обычная строка) или hex-строка шифротекста для расшифрования.',
+                },
+                'action': {
+                    'type': 'string',
+                    'enum': ['encrypt', 'decrypt'],
+                    'description': 'Операция: encrypt — зашифровать, decrypt — расшифровать.',
+                },
+                'mode': {
+                    'type': 'string',
+                    'enum': ['ECB', 'CBC', 'CTR'],
+                    'description': 'Режим работы блочного шифра. По умолчанию ECB.',
+                },
+                'key': {
+                    'type': 'string',
+                    'description': 'Опционально — 256-битный ключ в hex (64 символа). Если не указан, используется ключ по умолчанию.',
+                },
+            },
+            'required': ['text', 'action'],
+        },
+        'return_parameters': {
+            'type': 'object',
+            'properties': {
+                'result': {'type': 'string'},
+                'info': {
+                    'type': 'object',
+                    'properties': {
+                        'input_size_bytes': {'type': 'integer'},
+                        'output_size_bytes': {'type': 'integer'},
+                        'blocks': {'type': 'integer'},
+                        'mode': {'type': 'string'},
+                        'key_hex': {'type': 'string'},
+                    },
+                },
+                'error': {'type': 'string'},
+            },
+        },
+    },
+}
+
+
+def _build_system_prompt(section_ctx: str) -> str:
+    if section_ctx:
+        base = (
+            'Ты — ассистент внутри учебного курса по криптографии. '
+            'Отвечай СТРОГО на основе содержимого указанного подраздела. '
+            'Если вопрос пользователя не относится к этому подразделу, '
+            f'ответь ровно одной фразой: «{_REFUSAL}» — без объяснений и уточнений.\n\n'
+            'Контекст подраздела:\n' + section_ctx
+        )
+    else:
+        base = (
+            'Ты — ассистент курса по криптографии. Пользователь сейчас не открыл конкретный подраздел. '
+            f'На любой содержательный вопрос отвечай ровно: «{_REFUSAL}».'
+        )
+    base += (
+        '\n\nУ тебя есть встроенный калькулятор шифра Магма — инструмент magma_cipher. '
+        'Он представляет собой реальный ГОСТ 34.12-2015, исполняемый на сервере курса. '
+        'Если подраздел посвящён шифру Магма (или связанным с ним режимам ECB/CBC/CTR) '
+        'и пользователь просит показать пример, продемонстрировать шифрование/расшифрование, '
+        '«покажи на калькуляторе», «зашифруй слово X» и т.п. — ОБЯЗАТЕЛЬНО вызови magma_cipher. '
+        'Не отказывай со ссылкой на то, что «не можешь показать пример»: калькулятор доступен, '
+        'и демонстрация на нём — это и есть основная форма примеров в этом курсе. '
+        'Не выдумывай результаты шифрования вручную — только через инструмент. '
+        'После вызова инструмента дай короткий текстовый комментарий к результату.'
+    )
+    return base
+
+
+def _call_gigachat(messages, tools=None):
+    body = {
+        'model': GIGACHAT_MODEL,
+        'messages': messages,
+        'temperature': 0.3,
+        'top_p': 0.9,
+        'stream': False,
+    }
+    if tools:
+        body['functions'] = [t['function'] for t in tools]
+        body['function_call'] = 'auto'
+
+    req = urllib.request.Request(
+        GIGACHAT_API_URL,
+        data=json.dumps(body, ensure_ascii=False).encode('utf-8'),
+        method='POST',
+        headers={
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'Authorization': f'Bearer {_get_access_token()}',
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, context=_ssl_context(), timeout=60) as resp:
+            return json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode('utf-8', errors='replace')
+        raise RuntimeError(f'GigaChat HTTP {e.code}: {detail}') from e
+
+
+def _run_magma_tool(args: dict) -> dict:
+    from .api import MODE_MAP, IV_SIZE, DEFAULT_KEY_HEX
+    import gostcrypto.gostcipher as gc
+
+    text = args.get('text', '')
+    action = args.get('action', 'encrypt')
+    mode = (args.get('mode') or 'ECB').upper()
+    key_hex = (args.get('key') or DEFAULT_KEY_HEX).strip()
+
+    if mode not in MODE_MAP:
+        return {'error': f'Неподдерживаемый режим: {mode}'}
+    if action not in ('encrypt', 'decrypt'):
+        return {'error': f'Неподдерживаемое действие: {action}'}
+
+    try:
+        key = bytearray.fromhex(key_hex)
+    except ValueError:
+        return {'error': 'Ключ должен быть hex-строкой'}
+    if len(key) != 32:
+        return {'error': 'Ключ должен быть 256 бит (64 hex-символа)'}
+
+    cipher_kwargs = {}
+    if mode in ('CBC', 'CTR'):
+        cipher_kwargs['init_vect'] = bytearray(IV_SIZE[mode])
+    if mode != 'CTR':
+        cipher_kwargs['pad_mode'] = gc.PAD_MODE_1
+
+    cipher = gc.new('magma', key, MODE_MAP[mode], **cipher_kwargs)
+
+    if action == 'encrypt':
+        plaintext_bytes = bytearray(text.encode('utf-8'))
+        encrypted = cipher.encrypt(plaintext_bytes)
+        return {
+            'result': encrypted.hex(),
+            'info': {
+                'input_size_bytes': len(plaintext_bytes),
+                'output_size_bytes': len(encrypted),
+                'blocks': (len(encrypted) + 7) // 8,
+                'mode': mode,
+                'key_hex': key_hex,
+            },
+        }
+
+    try:
+        ciphertext = bytearray.fromhex(text.strip())
+    except ValueError:
+        return {'error': 'Для расшифрования укажите hex-строку'}
+    decrypted = cipher.decrypt(ciphertext)
+    try:
+        decoded = decrypted.rstrip(b'\x00').decode('utf-8')
+    except UnicodeDecodeError:
+        decoded = decrypted.hex()
+    return {
+        'result': decoded,
+        'info': {
+            'input_size_bytes': len(ciphertext),
+            'output_size_bytes': len(decrypted),
+            'mode': mode,
+            'key_hex': key_hex,
+        },
+    }
+
+
+def _magma_steps(args: dict, tool_result: dict):
+    mode = (args.get('mode') or 'ECB').upper()
+    action = args.get('action', 'encrypt')
+    info = tool_result.get('info', {}) if isinstance(tool_result, dict) else {}
+    steps = []
+    if 'error' in tool_result:
+        return [{'text': f'Калькулятор вернул ошибку: {tool_result["error"]}'}]
+
+    action_word = 'Шифрую' if action == 'encrypt' else 'Расшифровываю'
+    steps.append({'text': f'{action_word} текст алгоритмом Магма в режиме {mode}.'})
+    steps.append({'text': f'Подготавливаю 256-битный ключ (32 байта).'})
+    blocks = info.get('blocks') or max(1, (info.get('input_size_bytes', 0) + 7) // 8)
+    steps.append({'text': f'Разбиваю данные на блоки по 64 бита: всего блоков — {blocks}.'})
+    if mode == 'CBC':
+        steps.append({'text': 'Режим CBC: каждый блок XOR-ится с предыдущим шифроблоком, первый — с IV.'})
+    elif mode == 'CTR':
+        steps.append({'text': 'Режим CTR: шифрую значения счётчика и XOR-ю их с данными.'})
+    else:
+        steps.append({'text': 'Режим ECB: каждый блок шифруется независимо.'})
+    steps.append({'text': 'Выполняю 32 раунда сети Фейстеля для каждого блока.'})
+    steps.append({'text': f'Готово. Результат: {tool_result.get("result", "")}'})
+    return steps
+
+
+def answer(message: str, section_id: str):
+    section = find_section(section_id)
+    section_ctx = build_section_context(section)
+    messages = [
+        {'role': 'system', 'content': _build_system_prompt(section_ctx)},
+        {'role': 'user', 'content': message},
+    ]
+
+    response = _call_gigachat(messages, tools=[MAGMA_TOOL])
+    choice = response['choices'][0]['message']
+
+    tool_steps = []
+    playground = None
+    if choice.get('function_call'):
+        fn = choice['function_call']
+        try:
+            args = fn.get('arguments') or {}
+            if isinstance(args, str):
+                args = json.loads(args)
+        except json.JSONDecodeError:
+            args = {}
+
+        tool_result = _run_magma_tool(args)
+        tool_steps = _magma_steps(args, tool_result)
+
+        if 'error' not in tool_result:
+            playground = {
+                'action': args.get('action', 'encrypt'),
+                'text': args.get('text', ''),
+                'mode': (args.get('mode') or 'ECB').upper(),
+                'key': args.get('key') or '',
+            }
+
+        messages.append({
+            'role': 'assistant',
+            'content': '',
+            'function_call': fn,
+        })
+        messages.append({
+            'role': 'function',
+            'name': fn.get('name', 'magma_cipher'),
+            'content': json.dumps(tool_result, ensure_ascii=False),
+        })
+
+        followup = _call_gigachat(messages, tools=[MAGMA_TOOL])
+        final_text = followup['choices'][0]['message'].get('content', '') or ''
+    else:
+        final_text = choice.get('content', '') or ''
+
+    final_text = final_text.strip()
+    used_calculator = bool(tool_steps)
+    return {
+        'text': final_text,
+        'steps': tool_steps,
+        'used_calculator': used_calculator,
+        'playground': playground,
+    }
