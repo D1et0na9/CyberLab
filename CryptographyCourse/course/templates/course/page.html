@@ -79,7 +79,7 @@
                 <div class="chat-label">Ассистент</div>
                 <div class="chat-messages" id="chat-messages"></div>
                 <form class="chat-form" id="chat-form">
-                    <input type="text" placeholder="Задайте вопрос..." id="chat-input" autocomplete="off">
+                    <textarea placeholder="Задайте вопрос..." id="chat-input" rows="1" autocomplete="off"></textarea>
                     <button type="submit">&#10148;</button>
                 </form>
             </div>
@@ -151,7 +151,23 @@
         const messages = document.getElementById('chat-messages');
         const submitBtn = form.querySelector('button[type="submit"]');
         const STEP_DELAY_MS = 1200;
+        const INPUT_MAX_HEIGHT = 120;
         let busy = false;
+
+        function autoGrowInput() {
+            input.style.height = 'auto';
+            const next = Math.min(input.scrollHeight, INPUT_MAX_HEIGHT);
+            input.style.height = next + 'px';
+            input.style.overflowY = input.scrollHeight > INPUT_MAX_HEIGHT ? 'auto' : 'hidden';
+        }
+        input.addEventListener('input', autoGrowInput);
+        input.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                e.preventDefault();
+                form.requestSubmit();
+            }
+        });
+        autoGrowInput();
 
         function addMessage(text, sender) {
             const msg = document.createElement('div');
@@ -181,9 +197,23 @@
 
         function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
-        async function runPlaygroundFromAssistant(pg) {
+        function getVisiblePlaygroundRoot() {
             const visibleSection = document.querySelector('.section-block.visible');
-            const playground = visibleSection ? visibleSection.querySelector('.magma-playground') : null;
+            return visibleSection ? visibleSection.querySelector('.magma-playground') : null;
+        }
+
+        function collectPlaygroundState() {
+            const root = getVisiblePlaygroundRoot();
+            if (!root || typeof MagmaPlayground === 'undefined') return null;
+            try {
+                return MagmaPlayground.getState(root);
+            } catch (_) {
+                return null;
+            }
+        }
+
+        async function runPlaygroundFromAssistant(pg) {
+            const playground = getVisiblePlaygroundRoot();
             if (!playground) {
                 addStep('На этой странице нет калькулятора — показываю только результат.');
                 return;
@@ -201,8 +231,25 @@
             playground.classList.add('mp-highlight');
             await sleep(400);
 
-            textEl.value = pg.text || '';
-            if (pg.key && keyEl) keyEl.value = pg.key;
+            // Если ассистент не дал текст для decrypt — берём то, что сейчас в hex-выводе
+            let textValue = pg.text || '';
+            if (!textValue && pg.action === 'decrypt') {
+                const hexOut = playground.querySelector('#mp-hex-output');
+                if (hexOut) {
+                    textValue = (hexOut.textContent || '').replace(/\s+/g, '');
+                }
+            }
+            textEl.value = textValue;
+
+            // Подставляем ключ. Подсвечиваем поле — пользователь видит, откуда взялся ключ
+            if (pg.key && keyEl && keyEl.value.trim().toLowerCase() !== pg.key.toLowerCase()) {
+                keyEl.value = pg.key;
+                if (typeof MagmaPlayground.flashKey === 'function') {
+                    MagmaPlayground.flashKey(playground);
+                }
+                await sleep(600);
+            }
+
             if (pg.mode) {
                 modeEls.forEach(r => { r.checked = r.value === pg.mode; });
             }
@@ -226,6 +273,7 @@
 
             addMessage(text, 'user');
             input.value = '';
+            autoGrowInput();
 
             if (!window.IS_AUTHENTICATED) {
                 addMessage('Чтобы задать вопрос ассистенту, войдите в аккаунт.', 'assistant');
@@ -249,6 +297,7 @@
                     body: JSON.stringify({
                         message: text,
                         section_id: window.currentSection || '',
+                        playground_state: collectPlaygroundState(),
                     }),
                 });
 

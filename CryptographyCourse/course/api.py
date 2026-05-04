@@ -179,6 +179,9 @@ def chat_api(request):
 
     message = (data.get('message') or '').strip()
     section_id = (data.get('section_id') or '').strip()
+    playground_state = data.get('playground_state')
+    if not isinstance(playground_state, dict):
+        playground_state = None
 
     if not message:
         return JsonResponse({'error': 'Пустое сообщение'}, status=400)
@@ -186,7 +189,7 @@ def chat_api(request):
     from . import gigachat
 
     try:
-        result = gigachat.answer(message, section_id)
+        result = gigachat.answer(message, section_id, playground_state)
     except Exception as exc:
         logger.exception('GigaChat error')
         return JsonResponse(

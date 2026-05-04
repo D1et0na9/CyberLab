@@ -450,23 +450,30 @@ body {
 .chat-form {
     display: flex;
     gap: 8px;
+    align-items: flex-end;
 }
-.chat-form input {
+.chat-form textarea {
     flex: 1;
+    min-width: 0;
     padding: 8px 12px;
     border: 1px solid #d1d5db;
     border-radius: 8px;
     font-size: 13px;
     font-family: inherit;
+    line-height: 1.4;
     outline: none;
     transition: border-color 0.15s;
     background: #f9fafb;
+    resize: none;
+    overflow-y: hidden;
+    max-height: 120px;
 }
-.chat-form input:focus {
+.chat-form textarea:focus {
     border-color: #ff6b35;
     background: #fff;
 }
 .chat-form button {
+    flex-shrink: 0;
     padding: 8px 16px;
     background: #ff6b35;
     color: #fff;
@@ -511,7 +518,7 @@ body {
     border-left: 3px solid #6366f1;
     border-bottom-left-radius: 2px;
 }
-.chat-form input:disabled,
+.chat-form textarea:disabled,
 .chat-form button:disabled {
     opacity: 0.6;
     cursor: not-allowed;
@@ -539,6 +546,17 @@ body {
 .magma-playground.mp-highlight {
     box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.45);
     transition: box-shadow 0.3s ease;
+}
+
+/* Подсветка поля «Ключ», когда ассистент подставил/сгенерировал ключ.
+   Пользователь видит, что ключ сменился, а не «откуда-то взялся». */
+@keyframes mp-key-flash-anim {
+    0%   { background-color: #fff7d6; box-shadow: 0 0 0 0 rgba(247, 201, 72, 0.0); }
+    20%  { background-color: #fff0a8; box-shadow: 0 0 0 4px rgba(247, 201, 72, 0.45); }
+    100% { background-color: #fff;    box-shadow: 0 0 0 0 rgba(247, 201, 72, 0.0); }
+}
+.magma-playground #mp-key.mp-key-flash {
+    animation: mp-key-flash-anim 1.4s ease-out 1;
 }
 
 /* Скроллбар для контента */

@@ -16,6 +16,8 @@ const MagmaPlayground = (function () {
         mode: 'ECB',
         action: null,
         result: null,
+        last_result_hex: '',
+        last_action: '',
         error: null,
     };
 
@@ -118,6 +120,10 @@ const MagmaPlayground = (function () {
 
             state.result = data;
             state.error = null;
+            state.last_action = action;
+            // last_result_hex — то, что лежит в виджете как hex (для encrypt = шифротекст,
+            // для decrypt = hex расшифрованных байт)
+            state.last_result_hex = (data.hex_bytes || []).join('');
 
             // Render hex bytes
             renderHexBytes(data.hex_bytes, el.hexOutput);
@@ -182,8 +188,28 @@ const MagmaPlayground = (function () {
             }
             return doRequest('decrypt');
         },
-        getState: function () {
-            return Object.assign({}, state);
+        getState: function (root) {
+            // root опционален — DOM-узел секции, чтобы выбрать нужный экземпляр виджета
+            const scope = root || document;
+            const textEl = scope.querySelector('#mp-text');
+            const keyEl = scope.querySelector('#mp-key');
+            const modeEl = scope.querySelector('input[name="mp-mode"]:checked');
+            return {
+                text: textEl ? textEl.value : '',
+                key: keyEl ? keyEl.value.trim() : '',
+                mode: modeEl ? modeEl.value : (state.mode || 'ECB'),
+                last_action: state.last_action || '',
+                last_result_hex: state.last_result_hex || '',
+            };
+        },
+        flashKey: function (root) {
+            const scope = root || document;
+            const keyEl = scope.querySelector('#mp-key');
+            if (!keyEl) return;
+            keyEl.classList.remove('mp-key-flash');
+            // restart css animation
+            void keyEl.offsetWidth;
+            keyEl.classList.add('mp-key-flash');
         },
     };
 })();

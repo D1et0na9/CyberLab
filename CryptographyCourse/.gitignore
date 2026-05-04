@@ -23,3 +23,6 @@ db.sqlite3-journal
 .vscode/
 *.swp
 .DS_Store
+
+# Бэкапы и сидинг
+backups/

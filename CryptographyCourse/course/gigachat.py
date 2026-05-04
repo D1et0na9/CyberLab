@@ -4,6 +4,7 @@ import ssl
 import time
 import uuid
 import json
+import secrets
 import threading
 import urllib.request
 import urllib.parse
@@ -115,14 +116,23 @@ MAGMA_TOOL = {
         'description': (
             'Шифрует или расшифровывает текст алгоритмом Магма (ГОСТ 34.12-2015). '
             'Вызывай только когда пользователь явно просит продемонстрировать шифрование/расшифрование '
-            'конкретного текста или когда пример уместен в текущем подразделе.'
+            'конкретного текста или когда пример уместен в текущем подразделе. '
+            'ВАЖНО: при decrypt всегда переиспользуй key и mode из current_playground_state '
+            '(если он передан в system-промпте) — иначе расшифровка вернёт мусор. '
+            'Никогда не выдумывай шестнадцатеричный ключ сам: либо передай key="random" — '
+            'сервер сгенерирует криптостойкий 256-битный ключ и вернёт его, либо опусти параметр key '
+            '(тогда возьмётся ключ по умолчанию или ключ из стейта калькулятора, если он передан).'
         ),
         'parameters': {
             'type': 'object',
             'properties': {
                 'text': {
                     'type': 'string',
-                    'description': 'Текст для шифрования (обычная строка) или hex-строка шифротекста для расшифрования.',
+                    'description': (
+                        'Текст для шифрования (обычная строка) или hex-строка шифротекста для расшифрования. '
+                        'Для decrypt можно передать пустую строку — тогда возьмётся last_result_hex из '
+                        'current_playground_state (то, что пользователь только что зашифровал на калькуляторе).'
+                    ),
                 },
                 'action': {
                     'type': 'string',
@@ -136,7 +146,14 @@ MAGMA_TOOL = {
                 },
                 'key': {
                     'type': 'string',
-                    'description': 'Опционально — 256-битный ключ в hex (64 символа). Если не указан, используется ключ по умолчанию.',
+                    'description': (
+                        '256-битный ключ. Допустимые значения: '
+                        '(1) 64 hex-символа — конкретный ключ; '
+                        '(2) строка "random" — сервер сгенерирует криптостойкий ключ; '
+                        '(3) пропустить параметр — берётся ключ из current_playground_state, '
+                        'либо ключ по умолчанию. '
+                        'НЕ выдумывай hex вручную: либо "random", либо переиспользуй ключ из стейта.'
+                    ),
                 },
             },
             'required': ['text', 'action'],
@@ -162,7 +179,35 @@ MAGMA_TOOL = {
 }
 
 
-def _build_system_prompt(section_ctx: str) -> str:
+def _format_playground_state(pg_state: dict | None) -> str:
+    if not pg_state or not isinstance(pg_state, dict):
+        return ''
+    lines = ['current_playground_state (текущее состояние калькулятора у пользователя):']
+    text_val = (pg_state.get('text') or '').strip()
+    key_val = _sanitize_hex(pg_state.get('key') or '')
+    mode_val = (pg_state.get('mode') or '').upper() or 'ECB'
+    last_action = pg_state.get('last_action') or ''
+    last_result = (pg_state.get('last_result_hex') or '').strip()
+
+    lines.append(f'  - text (то, что введено в поле "Текст"): "{text_val}"' if text_val else '  - text: пусто')
+    if key_val and len(key_val) == 64:
+        lines.append(f'  - key (256-битный ключ в hex, ровно тот, что стоит в поле "Ключ"): {key_val}')
+    else:
+        lines.append('  - key: некорректный или не задан, считай что используется ключ по умолчанию')
+    lines.append(f'  - mode: {mode_val}')
+    if last_action and last_result:
+        lines.append(f'  - last_action: {last_action}')
+        lines.append(f'  - last_result_hex (результат предыдущей операции): {last_result}')
+    lines.append(
+        '  ВАЖНО: если пользователь говорит "расшифруй то, что я зашифровал", '
+        '"расшифруй сообщение из калькулятора", "верни обратно" и т.п. — '
+        'вызывай magma_cipher с action="decrypt", БЕЗ ключа в args (сервер сам подставит '
+        'key из этого стейта), и БЕЗ text (либо text=""), сервер возьмёт last_result_hex.'
+    )
+    return '\n'.join(lines)
+
+
+def _build_system_prompt(section_ctx: str, pg_state: dict | None = None) -> str:
     if section_ctx:
         base = (
             'Ты — ассистент внутри учебного курса по криптографии. '
@@ -185,8 +230,17 @@ def _build_system_prompt(section_ctx: str) -> str:
         'Не отказывай со ссылкой на то, что «не можешь показать пример»: калькулятор доступен, '
         'и демонстрация на нём — это и есть основная форма примеров в этом курсе. '
         'Не выдумывай результаты шифрования вручную — только через инструмент. '
+        'Не выдумывай шестнадцатеричный ключ: либо передавай key="random" (сервер сгенерирует '
+        'и вернёт криптостойкий ключ), либо вообще опусти параметр key — тогда возьмётся ключ '
+        'из current_playground_state или ключ по умолчанию. '
+        'Для decrypt ВСЕГДА переиспользуй ключ и режим из current_playground_state — иначе '
+        'расшифровка вернёт мусор. Если стейт калькулятора показывает last_result_hex и '
+        'пользователь просит «расшифруй» без явного hex — передавай text="" и серверу хватит. '
         'После вызова инструмента дай короткий текстовый комментарий к результату.'
     )
+    pg_block = _format_playground_state(pg_state)
+    if pg_block:
+        base += '\n\n' + pg_block
     return base
 
 
@@ -220,14 +274,60 @@ def _call_gigachat(messages, tools=None):
         raise RuntimeError(f'GigaChat HTTP {e.code}: {detail}') from e
 
 
-def _run_magma_tool(args: dict) -> dict:
-    from .api import MODE_MAP, IV_SIZE, DEFAULT_KEY_HEX
+_HEX_RE = re.compile(r'^[0-9a-f]+$')
+
+
+def _sanitize_hex(value: str) -> str:
+    if not value:
+        return ''
+    cleaned = value.strip().lower().replace('0x', '').replace(' ', '').replace(':', '')
+    return cleaned
+
+
+def _resolve_key(raw_key, pg_state: dict | None) -> tuple[str, str]:
+    """Возвращает (key_hex, source) где source ∈ {'explicit','random','playground','default'}."""
+    from .api import DEFAULT_KEY_HEX
+
+    if isinstance(raw_key, str) and raw_key.strip().lower() == 'random':
+        return secrets.token_hex(32), 'random'
+
+    cleaned = _sanitize_hex(raw_key) if isinstance(raw_key, str) else ''
+    if cleaned and len(cleaned) == 64 and _HEX_RE.match(cleaned):
+        return cleaned, 'explicit'
+
+    if pg_state and isinstance(pg_state, dict):
+        pg_key = _sanitize_hex(pg_state.get('key') or '')
+        if pg_key and len(pg_key) == 64 and _HEX_RE.match(pg_key):
+            return pg_key, 'playground'
+
+    if cleaned:
+        # модель прислала битый hex — генерируем рабочий ключ, чтобы не падать
+        return secrets.token_hex(32), 'random'
+
+    return DEFAULT_KEY_HEX, 'default'
+
+
+def _run_magma_tool(args: dict, pg_state: dict | None = None) -> dict:
+    from .api import MODE_MAP, IV_SIZE
     import gostcrypto.gostcipher as gc
 
     text = args.get('text', '')
     action = args.get('action', 'encrypt')
     mode = (args.get('mode') or 'ECB').upper()
-    key_hex = (args.get('key') or DEFAULT_KEY_HEX).strip()
+
+    # Если decrypt и текст пустой — берём last_result_hex из стейта калькулятора
+    if action == 'decrypt' and not (text or '').strip() and pg_state:
+        last_hex = (pg_state.get('last_result_hex') or '').strip()
+        if last_hex:
+            text = last_hex
+
+    # Если decrypt и mode не задан — берём из стейта (тот же режим, что и при шифровании)
+    if action == 'decrypt' and not args.get('mode') and pg_state:
+        pg_mode = (pg_state.get('mode') or '').upper()
+        if pg_mode in ('ECB', 'CBC', 'CTR'):
+            mode = pg_mode
+
+    key_hex, key_source = _resolve_key(args.get('key'), pg_state)
 
     if mode not in MODE_MAP:
         return {'error': f'Неподдерживаемый режим: {mode}'}
@@ -260,11 +360,13 @@ def _run_magma_tool(args: dict) -> dict:
                 'blocks': (len(encrypted) + 7) // 8,
                 'mode': mode,
                 'key_hex': key_hex,
+                'key_source': key_source,
+                'input_text': text,
             },
         }
 
     try:
-        ciphertext = bytearray.fromhex(text.strip())
+        ciphertext = bytearray.fromhex(_sanitize_hex(text))
     except ValueError:
         return {'error': 'Для расшифрования укажите hex-строку'}
     decrypted = cipher.decrypt(ciphertext)
@@ -279,21 +381,34 @@ def _run_magma_tool(args: dict) -> dict:
             'output_size_bytes': len(decrypted),
             'mode': mode,
             'key_hex': key_hex,
+            'key_source': key_source,
+            'input_hex': ciphertext.hex(),
         },
     }
 
 
 def _magma_steps(args: dict, tool_result: dict):
-    mode = (args.get('mode') or 'ECB').upper()
-    action = args.get('action', 'encrypt')
     info = tool_result.get('info', {}) if isinstance(tool_result, dict) else {}
+    mode = (info.get('mode') or args.get('mode') or 'ECB').upper()
+    action = args.get('action', 'encrypt')
     steps = []
     if 'error' in tool_result:
         return [{'text': f'Калькулятор вернул ошибку: {tool_result["error"]}'}]
 
     action_word = 'Шифрую' if action == 'encrypt' else 'Расшифровываю'
     steps.append({'text': f'{action_word} текст алгоритмом Магма в режиме {mode}.'})
-    steps.append({'text': f'Подготавливаю 256-битный ключ (32 байта).'})
+
+    key_hex = info.get('key_hex', '')
+    key_source = info.get('key_source', 'default')
+    if key_source == 'random':
+        steps.append({'text': f'Сгенерировал криптостойкий 256-битный ключ: {key_hex}'})
+    elif key_source == 'playground':
+        steps.append({'text': f'Беру ключ из калькулятора (тот же, что использовался ранее): {key_hex}'})
+    elif key_source == 'explicit':
+        steps.append({'text': f'Использую заданный 256-битный ключ: {key_hex}'})
+    else:
+        steps.append({'text': f'Использую ключ по умолчанию: {key_hex}'})
+
     blocks = info.get('blocks') or max(1, (info.get('input_size_bytes', 0) + 7) // 8)
     steps.append({'text': f'Разбиваю данные на блоки по 64 бита: всего блоков — {blocks}.'})
     if mode == 'CBC':
@@ -307,11 +422,11 @@ def _magma_steps(args: dict, tool_result: dict):
     return steps
 
 
-def answer(message: str, section_id: str):
+def answer(message: str, section_id: str, playground_state: dict | None = None):
     section = find_section(section_id)
     section_ctx = build_section_context(section)
     messages = [
-        {'role': 'system', 'content': _build_system_prompt(section_ctx)},
+        {'role': 'system', 'content': _build_system_prompt(section_ctx, playground_state)},
         {'role': 'user', 'content': message},
     ]
 
@@ -329,15 +444,26 @@ def answer(message: str, section_id: str):
         except json.JSONDecodeError:
             args = {}
 
-        tool_result = _run_magma_tool(args)
+        tool_result = _run_magma_tool(args, playground_state)
         tool_steps = _magma_steps(args, tool_result)
 
         if 'error' not in tool_result:
+            info = tool_result.get('info', {})
+            action = args.get('action', 'encrypt')
+            # Для decrypt подставим в калькулятор тот hex, что фактически расшифровывался
+            # (в tool мог быть взят из playground_state.last_result_hex).
+            if action == 'decrypt':
+                pg_text = info.get('input_hex') or args.get('text', '') or (
+                    (playground_state or {}).get('last_result_hex', '')
+                )
+            else:
+                pg_text = info.get('input_text') or args.get('text', '')
             playground = {
-                'action': args.get('action', 'encrypt'),
-                'text': args.get('text', ''),
-                'mode': (args.get('mode') or 'ECB').upper(),
-                'key': args.get('key') or '',
+                'action': action,
+                'text': pg_text,
+                'mode': info.get('mode') or (args.get('mode') or 'ECB').upper(),
+                'key': info.get('key_hex') or '',
+                'key_source': info.get('key_source', 'default'),
             }
 
         messages.append({
