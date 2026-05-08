@@ -1,6 +1,12 @@
 /**
- * Magma Playground — interactive widget for GOST 34.12-2015 Magma cipher.
- * Exports API: MagmaPlayground.encrypt(), .decrypt(), .getState()
+ * Magma/Kuznechik Playground — interactive widget for GOST 34.12-2015 ciphers.
+ *
+ * Multi-instance: каждый .magma-playground на странице получает независимое состояние.
+ * Все элементы внутри виджета адресуются по классам (.mp-text, .mp-key, ...),
+ * id хранятся только для связки <label for>.
+ *
+ * Public API: MagmaPlayground.init(), .encrypt(text,key,mode,root),
+ * .decrypt(...), .getState(root), .flashKey(root)
  */
 const MagmaPlayground = (function () {
     const BYTE_COLORS = [
@@ -10,37 +16,33 @@ const MagmaPlayground = (function () {
         '#636e72',
     ];
 
-    let state = {
-        text: '',
-        key: '',
-        mode: 'ECB',
-        action: null,
-        result: null,
-        last_result_hex: '',
-        last_action: '',
-        error: null,
-    };
+    // На root → state. WeakMap позволяет GC чистить состояние, если виджет уберут из DOM.
+    const stateByRoot = new WeakMap();
 
-    function getElements() {
+    function getElements(root) {
         return {
-            text: document.getElementById('mp-text'),
-            key: document.getElementById('mp-key'),
-            modes: document.querySelectorAll('input[name="mp-mode"]'),
-            btnEncrypt: document.getElementById('mp-btn-encrypt'),
-            btnDecrypt: document.getElementById('mp-btn-decrypt'),
-            result: document.getElementById('mp-result'),
-            hexOutput: document.getElementById('mp-hex-output'),
-            textOutput: document.getElementById('mp-text-output'),
-            error: document.getElementById('mp-error'),
-            loading: document.getElementById('mp-loading'),
-            infoBlock: document.getElementById('mp-info-block'),
-            infoKey: document.getElementById('mp-info-key'),
-            infoMode: document.getElementById('mp-info-mode'),
+            text: root.querySelector('.mp-text'),
+            key: root.querySelector('.mp-key'),
+            modes: root.querySelectorAll('.mp-mode'),
+            btnEncrypt: root.querySelector('.mp-btn-encrypt'),
+            btnDecrypt: root.querySelector('.mp-btn-decrypt'),
+            result: root.querySelector('.mp-result'),
+            hexOutput: root.querySelector('.mp-hex-output'),
+            textOutput: root.querySelector('.mp-text-output'),
+            error: root.querySelector('.mp-error'),
+            loading: root.querySelector('.mp-loading'),
+            infoBlock: root.querySelector('.mp-info-block'),
+            infoKey: root.querySelector('.mp-info-key'),
+            infoMode: root.querySelector('.mp-info-mode'),
         };
     }
 
-    function getSelectedMode() {
-        const checked = document.querySelector('input[name="mp-mode"]:checked');
+    function getCipher(root) {
+        return (root.dataset.cipher || 'magma').toLowerCase();
+    }
+
+    function getSelectedMode(root) {
+        const checked = root.querySelector('.mp-mode:checked');
         return checked ? checked.value : 'ECB';
     }
 
@@ -60,19 +62,19 @@ const MagmaPlayground = (function () {
         });
     }
 
-    function showError(msg) {
-        const el = getElements();
+    function showError(root, msg) {
+        const el = getElements(root);
         el.error.textContent = msg;
         el.error.classList.add('visible');
         el.result.classList.remove('visible');
     }
 
-    function hideError() {
-        getElements().error.classList.remove('visible');
+    function hideError(root) {
+        getElements(root).error.classList.remove('visible');
     }
 
-    function setLoading(on) {
-        const el = getElements();
+    function setLoading(root, on) {
+        const el = getElements(root);
         if (on) {
             el.loading.classList.add('visible');
             el.btnEncrypt.disabled = true;
@@ -84,19 +86,30 @@ const MagmaPlayground = (function () {
         }
     }
 
-    async function doRequest(action) {
-        const el = getElements();
+    function ensureState(root) {
+        let s = stateByRoot.get(root);
+        if (!s) {
+            s = {
+                text: '', key: '', mode: 'ECB', action: null,
+                result: null, last_result_hex: '', last_action: '', error: null,
+            };
+            stateByRoot.set(root, s);
+        }
+        return s;
+    }
+
+    async function doRequest(root, action) {
+        const el = getElements(root);
+        const state = ensureState(root);
+        const cipher = getCipher(root);
         const text = el.text.value;
         const key = el.key.value.trim();
-        const mode = getSelectedMode();
+        const mode = getSelectedMode(root);
 
-        if (!text) {
-            showError('Введите текст');
-            return;
-        }
+        if (!text) { showError(root, 'Введите текст'); return; }
 
-        hideError();
-        setLoading(true);
+        hideError(root);
+        setLoading(root, true);
 
         state.text = text;
         state.key = key;
@@ -104,15 +117,15 @@ const MagmaPlayground = (function () {
         state.action = action;
 
         try {
-            const resp = await fetch('/api/magma/', {
+            const resp = await fetch('/api/cipher/', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text: text, key: key, mode: mode, action: action }),
+                body: JSON.stringify({ cipher: cipher, text: text, key: key, mode: mode, action: action }),
             });
             const data = await resp.json();
 
             if (data.error) {
-                showError(data.error);
+                showError(root, data.error);
                 state.error = data.error;
                 state.result = null;
                 return;
@@ -121,93 +134,97 @@ const MagmaPlayground = (function () {
             state.result = data;
             state.error = null;
             state.last_action = action;
-            // last_result_hex — то, что лежит в виджете как hex (для encrypt = шифротекст,
-            // для decrypt = hex расшифрованных байт)
             state.last_result_hex = (data.hex_bytes || []).join('');
 
-            // Render hex bytes
             renderHexBytes(data.hex_bytes, el.hexOutput);
 
-            // Show text result for decrypt
-            if (action === 'decrypt') {
-                el.textOutput.textContent = data.result;
-                el.textOutput.style.display = 'block';
-            } else {
-                el.textOutput.textContent = data.result;
-                el.textOutput.style.display = 'block';
-            }
+            el.textOutput.textContent = data.result;
+            el.textOutput.style.display = 'block';
 
-            // Update info
-            el.infoBlock.textContent = (data.info.block_size || 64) + ' бит';
-            el.infoKey.textContent = (data.info.key_size || 256) + ' бит';
-            el.infoMode.textContent = data.info.mode || mode;
+            if (el.infoBlock) el.infoBlock.textContent = (data.info.block_size || 64) + ' бит';
+            if (el.infoKey) el.infoKey.textContent = (data.info.key_size || 256) + ' бит';
+            if (el.infoMode) el.infoMode.textContent = data.info.mode || mode;
 
             el.result.classList.add('visible');
 
             if (typeof trackPlaygroundRun === 'function') {
-                trackPlaygroundRun({action: action, mode: mode, key_changed: key !== ''});
+                trackPlaygroundRun({action: action, mode: mode, key_changed: key !== '', cipher: cipher});
             }
         } catch (e) {
-            showError('Ошибка сети: ' + e.message);
+            showError(root, 'Ошибка сети: ' + e.message);
             state.error = e.message;
         } finally {
-            setLoading(false);
+            setLoading(root, false);
         }
     }
 
-    function init() {
-        const el = getElements();
-        if (!el.btnEncrypt) return; // widget not on page
-
-        el.btnEncrypt.addEventListener('click', function () { doRequest('encrypt'); });
-        el.btnDecrypt.addEventListener('click', function () { doRequest('decrypt'); });
+    function initInstance(root) {
+        if (root.dataset.mpInited === '1') return;
+        root.dataset.mpInited = '1';
+        const el = getElements(root);
+        if (!el.btnEncrypt || !el.btnDecrypt) return;
+        el.btnEncrypt.addEventListener('click', function () { doRequest(root, 'encrypt'); });
+        el.btnDecrypt.addEventListener('click', function () { doRequest(root, 'decrypt'); });
     }
 
-    // Public API
+    function init() {
+        document.querySelectorAll('.magma-playground').forEach(initInstance);
+    }
+
+    function resolveRoot(root) {
+        if (root) return root;
+        // Без аргумента — пытаемся найти виджет в видимой секции, иначе первый на странице.
+        const visible = document.querySelector('.section-block.visible .magma-playground');
+        return visible || document.querySelector('.magma-playground');
+    }
+
+    function setFields(root, text, key, mode) {
+        const el = getElements(root);
+        if (text !== undefined && text !== null) el.text.value = text;
+        if (key) el.key.value = key;
+        if (mode) {
+            root.querySelectorAll('.mp-mode').forEach(function (r) {
+                r.checked = r.value === mode;
+            });
+        }
+    }
+
     return {
         init: init,
-        encrypt: function (text, key, mode) {
-            const el = getElements();
-            el.text.value = text || '';
-            if (key) el.key.value = key;
-            if (mode) {
-                document.querySelectorAll('input[name="mp-mode"]').forEach(function (r) {
-                    r.checked = r.value === mode;
-                });
-            }
-            return doRequest('encrypt');
+        encrypt: function (text, key, mode, root) {
+            const r = resolveRoot(root);
+            if (!r) return;
+            setFields(r, text || '', key, mode);
+            return doRequest(r, 'encrypt');
         },
-        decrypt: function (text, key, mode) {
-            const el = getElements();
-            el.text.value = text || '';
-            if (key) el.key.value = key;
-            if (mode) {
-                document.querySelectorAll('input[name="mp-mode"]').forEach(function (r) {
-                    r.checked = r.value === mode;
-                });
-            }
-            return doRequest('decrypt');
+        decrypt: function (text, key, mode, root) {
+            const r = resolveRoot(root);
+            if (!r) return;
+            setFields(r, text || '', key, mode);
+            return doRequest(r, 'decrypt');
         },
         getState: function (root) {
-            // root опционален — DOM-узел секции, чтобы выбрать нужный экземпляр виджета
-            const scope = root || document;
-            const textEl = scope.querySelector('#mp-text');
-            const keyEl = scope.querySelector('#mp-key');
-            const modeEl = scope.querySelector('input[name="mp-mode"]:checked');
+            const r = resolveRoot(root);
+            if (!r) return { text: '', key: '', mode: 'ECB', last_action: '', last_result_hex: '' };
+            const textEl = r.querySelector('.mp-text');
+            const keyEl = r.querySelector('.mp-key');
+            const modeEl = r.querySelector('.mp-mode:checked');
+            const s = ensureState(r);
             return {
                 text: textEl ? textEl.value : '',
                 key: keyEl ? keyEl.value.trim() : '',
-                mode: modeEl ? modeEl.value : (state.mode || 'ECB'),
-                last_action: state.last_action || '',
-                last_result_hex: state.last_result_hex || '',
+                mode: modeEl ? modeEl.value : (s.mode || 'ECB'),
+                last_action: s.last_action || '',
+                last_result_hex: s.last_result_hex || '',
+                cipher: getCipher(r),
             };
         },
         flashKey: function (root) {
-            const scope = root || document;
-            const keyEl = scope.querySelector('#mp-key');
+            const r = resolveRoot(root);
+            if (!r) return;
+            const keyEl = r.querySelector('.mp-key');
             if (!keyEl) return;
             keyEl.classList.remove('mp-key-flash');
-            // restart css animation
             void keyEl.offsetWidth;
             keyEl.classList.add('mp-key-flash');
         },

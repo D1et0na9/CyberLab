@@ -14,22 +14,35 @@ logger = logging.getLogger(__name__)
 MODE_MAP = {
     'ECB': gc.MODE_ECB,
     'CBC': gc.MODE_CBC,
+    'CFB': gc.MODE_CFB,
+    'OFB': gc.MODE_OFB,
     'CTR': gc.MODE_CTR,
 }
 
-# IV sizes: Magma block = 8 bytes, CTR half-block = 4 bytes
-IV_SIZE = {'CBC': 8, 'CTR': 4}
+# Параметры шифров. block_bytes — размер блока в байтах. iv_full — IV размером с блок
+# (для CBC/CFB/OFB), iv_ctr — половина блока (для CTR по ГОСТ 34.13-2015).
+CIPHER_PARAMS = {
+    'magma':     {'block_bits': 64,  'block_bytes': 8,  'iv_ctr': 4},
+    'kuznechik': {'block_bits': 128, 'block_bytes': 16, 'iv_ctr': 8},
+}
 
 DEFAULT_KEY_HEX = 'ffeeddccbbaa99887766554433221100f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff'
 
 
-@csrf_exempt
-@require_POST
-def magma_api(request):
-    try:
-        data = json.loads(request.body)
-    except json.JSONDecodeError:
-        return JsonResponse({'error': 'Некорректный JSON'}, status=400)
+def _iv_size(cipher_name: str, mode: str) -> int:
+    p = CIPHER_PARAMS[cipher_name]
+    if mode == 'CTR':
+        return p['iv_ctr']
+    if mode in ('CBC', 'CFB', 'OFB'):
+        return p['block_bytes']
+    return 0
+
+
+def _cipher_response(data: dict) -> JsonResponse:
+    """Чистая функция: принимает payload, отдаёт JsonResponse. Без request — чтобы переиспользовать в magma_api."""
+    cipher_name = (data.get('cipher') or 'magma').lower()
+    if cipher_name not in CIPHER_PARAMS:
+        return JsonResponse({'error': f'Неподдерживаемый шифр: {cipher_name}'}, status=400)
 
     text = data.get('text', '')
     key_hex = data.get('key', DEFAULT_KEY_HEX).strip()
@@ -42,7 +55,6 @@ def magma_api(request):
     if action not in ('encrypt', 'decrypt'):
         return JsonResponse({'error': f'Неподдерживаемое действие: {action}'}, status=400)
 
-    # Validate key
     try:
         key = bytearray.fromhex(key_hex)
     except ValueError:
@@ -51,23 +63,21 @@ def magma_api(request):
     if len(key) != 32:
         return JsonResponse({'error': 'Ключ должен быть 256 бит (64 hex-символа)'}, status=400)
 
-    # Build cipher kwargs
+    params = CIPHER_PARAMS[cipher_name]
     cipher_kwargs = {}
-    if mode in ('CBC', 'CTR'):
-        cipher_kwargs['init_vect'] = bytearray(IV_SIZE[mode])
-    if mode != 'CTR':
+    iv_len = _iv_size(cipher_name, mode)
+    if iv_len:
+        cipher_kwargs['init_vect'] = bytearray(iv_len)
+    if mode in ('ECB', 'CBC'):
         cipher_kwargs['pad_mode'] = gc.PAD_MODE_1
 
     try:
-        cipher = gc.new('magma', key, MODE_MAP[mode], **cipher_kwargs)
+        cipher = gc.new(cipher_name, key, MODE_MAP[mode], **cipher_kwargs)
 
         if action == 'encrypt':
             plaintext_bytes = bytearray(text.encode('utf-8'))
-            # For ECB/CBC pad to block size if needed (PAD_MODE_1 handles this)
             encrypted = cipher.encrypt(plaintext_bytes)
             result_hex = encrypted.hex()
-
-            # Format bytes for visualization
             hex_bytes = [result_hex[i:i+2] for i in range(0, len(result_hex), 2)]
 
             return JsonResponse({
@@ -76,9 +86,10 @@ def magma_api(request):
                 'info': {
                     'input_size': len(plaintext_bytes),
                     'output_size': len(encrypted),
-                    'block_size': 64,
+                    'block_size': params['block_bits'],
                     'key_size': 256,
                     'mode': mode,
+                    'cipher': cipher_name,
                     'input_hex': plaintext_bytes.hex(),
                 },
             })
@@ -91,7 +102,6 @@ def magma_api(request):
 
             decrypted = cipher.decrypt(ciphertext)
 
-            # Try to decode as UTF-8, strip padding nulls
             try:
                 decrypted_text = decrypted.rstrip(b'\x00').decode('utf-8')
             except UnicodeDecodeError:
@@ -105,15 +115,42 @@ def magma_api(request):
                 'info': {
                     'input_size': len(ciphertext),
                     'output_size': len(decrypted),
-                    'block_size': 64,
+                    'block_size': params['block_bits'],
                     'key_size': 256,
                     'mode': mode,
+                    'cipher': cipher_name,
                     'result_hex': decrypted.hex(),
                 },
             })
 
     except Exception as e:
         return JsonResponse({'error': f'Ошибка шифрования: {str(e)}'}, status=500)
+
+
+@csrf_exempt
+@require_POST
+def cipher_api(request):
+    """
+    Универсальная ручка для шифров ГОСТ 34.12-2015.
+    Payload: {cipher: 'magma'|'kuznechik', text, key, mode, action}.
+    """
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Некорректный JSON'}, status=400)
+    return _cipher_response(data)
+
+
+# Обратная совместимость: /api/magma/ всегда работает с magma.
+@csrf_exempt
+@require_POST
+def magma_api(request):
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Некорректный JSON'}, status=400)
+    data['cipher'] = 'magma'
+    return _cipher_response(data)
 
 
 @csrf_exempt

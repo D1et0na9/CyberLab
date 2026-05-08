@@ -555,7 +555,7 @@ body {
     20%  { background-color: #fff0a8; box-shadow: 0 0 0 4px rgba(247, 201, 72, 0.45); }
     100% { background-color: #fff;    box-shadow: 0 0 0 0 rgba(247, 201, 72, 0.0); }
 }
-.magma-playground #mp-key.mp-key-flash {
+.magma-playground .mp-key.mp-key-flash {
     animation: mp-key-flash-anim 1.4s ease-out 1;
 }
 

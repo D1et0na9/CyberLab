@@ -31,7 +31,7 @@
                     <h1>{{ child.number }} {{ child.title }}</h1>
                     <p>{{ child.content|safe }}</p>
                     {% if child.has_playground %}
-                    {% include "course/magma_playground.html" %}
+                    {% include "course/magma_playground.html" with instance_id=child.id cipher=child.playground_cipher|default:"magma" %}
                     {% endif %}
                 </div>
                 {% endfor %}
@@ -95,6 +95,7 @@
 {% endblock %}
 
 {% block extra_js %}
+    <script src="{% static 'course/js/magma_playground.js' %}?v=2"></script>
     <script>
     function showSection(id, el) {
         document.querySelectorAll('.section-block').forEach(b => b.classList.remove('visible'));
@@ -219,11 +220,11 @@
                 return;
             }
 
-            const textEl = playground.querySelector('#mp-text');
-            const keyEl = playground.querySelector('#mp-key');
-            const modeEls = playground.querySelectorAll('input[name="mp-mode"]');
+            const textEl = playground.querySelector('.mp-text');
+            const keyEl = playground.querySelector('.mp-key');
+            const modeEls = playground.querySelectorAll('.mp-mode');
             const btn = playground.querySelector(
-                pg.action === 'decrypt' ? '#mp-btn-decrypt' : '#mp-btn-encrypt'
+                pg.action === 'decrypt' ? '.mp-btn-decrypt' : '.mp-btn-encrypt'
             );
             if (!textEl || !btn) return;
 
@@ -234,7 +235,7 @@
             // Если ассистент не дал текст для decrypt — берём то, что сейчас в hex-выводе
             let textValue = pg.text || '';
             if (!textValue && pg.action === 'decrypt') {
-                const hexOut = playground.querySelector('#mp-hex-output');
+                const hexOut = playground.querySelector('.mp-hex-output');
                 if (hexOut) {
                     textValue = (hexOut.textContent || '').replace(/\s+/g, '');
                 }

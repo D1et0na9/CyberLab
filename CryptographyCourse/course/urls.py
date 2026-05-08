@@ -5,6 +5,7 @@ from . import api
 urlpatterns = [
     path('', views.course_page, name='course_page'),
     path('api/magma/', api.magma_api, name='magma_api'),
+    path('api/cipher/', api.cipher_api, name='cipher_api'),
     path('api/events/', api.events_api, name='events_api'),
     path('api/chat/', api.chat_api, name='chat_api'),
     path('register/', views.register_view, name='register'),

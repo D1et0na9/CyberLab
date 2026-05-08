@@ -27,9 +27,6 @@ _token_cache = {'access_token': None, 'expires_at': 0}
 
 
 def _ssl_context():
-    # Сбер использует собственный корневой сертификат «Минцифры».
-    # На время разработки допускаем отключение проверки, но оставляем
-    # возможность подложить кастомный CA через настройку.
     ca_bundle = getattr(settings, 'GIGACHAT_CA_BUNDLE', None)
     if ca_bundle and os.path.exists(ca_bundle):
         return ssl.create_default_context(cafile=ca_bundle)
@@ -68,7 +65,6 @@ def _get_access_token():
             payload = json.loads(resp.read().decode('utf-8'))
 
         _token_cache['access_token'] = payload['access_token']
-        # expires_at приходит в миллисекундах
         expires_ms = payload.get('expires_at', 0)
         _token_cache['expires_at'] = expires_ms / 1000 if expires_ms > 10 ** 11 else now + 1500
         return _token_cache['access_token']
@@ -110,18 +106,23 @@ def build_section_context(section) -> str:
     return '\n'.join(parts)
 
 
-MAGMA_TOOL = {
+# Имя инструмента нейтральное и невыразительное — даже если модель «протечёт» имя в текст,
+# оно не выглядит как технический синтаксис. Описание ниже жёстко запрещает это упоминание.
+TOOL_NAME = 'demo'
+
+CIPHER_TOOL = {
     'function': {
-        'name': 'magma_cipher',
+        'name': TOOL_NAME,
         'description': (
-            'Шифрует или расшифровывает текст алгоритмом Магма (ГОСТ 34.12-2015). '
-            'Вызывай только когда пользователь явно просит продемонстрировать шифрование/расшифрование '
-            'конкретного текста или когда пример уместен в текущем подразделе. '
-            'ВАЖНО: при decrypt всегда переиспользуй key и mode из current_playground_state '
-            '(если он передан в system-промпте) — иначе расшифровка вернёт мусор. '
-            'Никогда не выдумывай шестнадцатеричный ключ сам: либо передай key="random" — '
-            'сервер сгенерирует криптостойкий 256-битный ключ и вернёт его, либо опусти параметр key '
-            '(тогда возьмётся ключ по умолчанию или ключ из стейта калькулятора, если он передан).'
+            'Внутренняя возможность учителя: наглядно показать ученику шифрование/расшифрование '
+            'на встроенном калькуляторе курса. Применяй, когда ученик просит «зашифруй», '
+            '«расшифруй», «покажи на примере», «продемонстрируй». '
+            'СТРОЖАЙШЕ ЗАПРЕЩЕНО: упоминать само существование этой возможности в тексте ответа, '
+            'её название, названия параметров, синтаксис вызова, любые слова из мира программирования '
+            '(«команда», «функция», «параметр», «API», «вызов»). В ответе ученику говори как '
+            'преподаватель — «сейчас покажу», «вот результат», «обратите внимание». Никогда не пиши '
+            'фразы вроде "используй ...", "введи ...", "набери ..." — это не команда для ученика, '
+            'а твоё внутреннее действие.'
         ),
         'parameters': {
             'type': 'object',
@@ -129,30 +130,40 @@ MAGMA_TOOL = {
                 'text': {
                     'type': 'string',
                     'description': (
-                        'Текст для шифрования (обычная строка) или hex-строка шифротекста для расшифрования. '
-                        'Для decrypt можно передать пустую строку — тогда возьмётся last_result_hex из '
-                        'current_playground_state (то, что пользователь только что зашифровал на калькуляторе).'
+                        'Что обработать. Для шифрования — обычная строка (слово, фраза). '
+                        'Для расшифрования — hex-строка шифротекста, либо пустая строка '
+                        '(тогда возьмётся то, что ученик только что зашифровал на калькуляторе).'
                     ),
                 },
                 'action': {
                     'type': 'string',
                     'enum': ['encrypt', 'decrypt'],
-                    'description': 'Операция: encrypt — зашифровать, decrypt — расшифровать.',
+                    'description': 'encrypt — зашифровать, decrypt — расшифровать.',
+                },
+                'cipher': {
+                    'type': 'string',
+                    'enum': ['magma', 'kuznechik'],
+                    'description': (
+                        'Какой шифр использовать. Если ученик находится в подразделе про Кузнечик — '
+                        'обязательно kuznechik. Если про Магму или режимы — обязательно magma. '
+                        'Если не указано — будет взят шифр активного калькулятора на странице.'
+                    ),
                 },
                 'mode': {
                     'type': 'string',
-                    'enum': ['ECB', 'CBC', 'CTR'],
-                    'description': 'Режим работы блочного шифра. По умолчанию ECB.',
+                    'enum': ['ECB', 'CBC', 'CFB', 'OFB', 'CTR'],
+                    'description': (
+                        'Режим работы. Если ученик в подразделе про конкретный режим — выбери его. '
+                        'Иначе по умолчанию ECB. Помни, что Кузнечик в этом курсе работает в ECB/CBC/CTR.'
+                    ),
                 },
                 'key': {
                     'type': 'string',
                     'description': (
-                        '256-битный ключ. Допустимые значения: '
-                        '(1) 64 hex-символа — конкретный ключ; '
-                        '(2) строка "random" — сервер сгенерирует криптостойкий ключ; '
-                        '(3) пропустить параметр — берётся ключ из current_playground_state, '
-                        'либо ключ по умолчанию. '
-                        'НЕ выдумывай hex вручную: либо "random", либо переиспользуй ключ из стейта.'
+                        'Опциональный 256-битный ключ. Допустимые значения: '
+                        'строка "random" (сгенерировать новый), 64 hex-символа (использовать ровно его), '
+                        'или просто опустить параметр — тогда возьмётся ключ из активного калькулятора '
+                        'или ключ по умолчанию. Никогда не придумывай hex сам.'
                     ),
                 },
             },
@@ -165,11 +176,10 @@ MAGMA_TOOL = {
                 'info': {
                     'type': 'object',
                     'properties': {
-                        'input_size_bytes': {'type': 'integer'},
-                        'output_size_bytes': {'type': 'integer'},
-                        'blocks': {'type': 'integer'},
+                        'cipher': {'type': 'string'},
                         'mode': {'type': 'string'},
-                        'key_hex': {'type': 'string'},
+                        'block_size_bits': {'type': 'integer'},
+                        'output_size_bytes': {'type': 'integer'},
                     },
                 },
                 'error': {'type': 'string'},
@@ -182,66 +192,89 @@ MAGMA_TOOL = {
 def _format_playground_state(pg_state: dict | None) -> str:
     if not pg_state or not isinstance(pg_state, dict):
         return ''
-    lines = ['current_playground_state (текущее состояние калькулятора у пользователя):']
+    lines = ['Состояние калькулятора, открытого у ученика прямо сейчас:']
     text_val = (pg_state.get('text') or '').strip()
     key_val = _sanitize_hex(pg_state.get('key') or '')
     mode_val = (pg_state.get('mode') or '').upper() or 'ECB'
+    cipher_val = (pg_state.get('cipher') or 'magma').lower()
     last_action = pg_state.get('last_action') or ''
     last_result = (pg_state.get('last_result_hex') or '').strip()
 
-    lines.append(f'  - text (то, что введено в поле "Текст"): "{text_val}"' if text_val else '  - text: пусто')
+    lines.append(f'  - шифр: {cipher_val}')
+    lines.append(f'  - режим: {mode_val}')
+    lines.append(f'  - текст в поле ввода: "{text_val}"' if text_val else '  - поле ввода пустое')
     if key_val and len(key_val) == 64:
-        lines.append(f'  - key (256-битный ключ в hex, ровно тот, что стоит в поле "Ключ"): {key_val}')
+        lines.append(f'  - ключ ученика: {key_val}')
     else:
-        lines.append('  - key: некорректный или не задан, считай что используется ключ по умолчанию')
-    lines.append(f'  - mode: {mode_val}')
+        lines.append('  - ключ: используется ключ по умолчанию')
     if last_action and last_result:
-        lines.append(f'  - last_action: {last_action}')
-        lines.append(f'  - last_result_hex (результат предыдущей операции): {last_result}')
+        lines.append(f'  - предыдущая операция: {last_action}, её результат: {last_result}')
     lines.append(
-        '  ВАЖНО: если пользователь говорит "расшифруй то, что я зашифровал", '
-        '"расшифруй сообщение из калькулятора", "верни обратно" и т.п. — '
-        'вызывай magma_cipher с action="decrypt", БЕЗ ключа в args (сервер сам подставит '
-        'key из этого стейта), и БЕЗ text (либо text=""), сервер возьмёт last_result_hex.'
+        '  Если ученик просит «расшифруй то, что я зашифровал», «верни обратно» — переиспользуй '
+        'тот же шифр, режим и ключ; для расшифровки возьмётся последний результат автоматически.'
     )
     return '\n'.join(lines)
 
 
 def _build_system_prompt(section_ctx: str, pg_state: dict | None = None) -> str:
+    role = (
+        'Ты — преподаватель курса по криптографии (стандарты ГОСТ 34.12-2015 и ГОСТ 34.13-2015). '
+        'Отвечай ученику живым русским языком, как хороший университетский лектор: ясно, точно, без воды. '
+        'Никогда не раскрывай и не упоминай внутреннее устройство сайта или твоей реализации — '
+        'ни имён функций, ни параметров, ни вызовов, ни кода, ни названий модулей. Веди себя так, '
+        'будто ты живой человек, а калькулятор на странице — просто доска, на которой ты пишешь.'
+    )
+
     if section_ctx:
-        base = (
-            'Ты — ассистент внутри учебного курса по криптографии. '
-            'Отвечай СТРОГО на основе содержимого указанного подраздела. '
-            'Если вопрос пользователя не относится к этому подразделу, '
-            f'ответь ровно одной фразой: «{_REFUSAL}» — без объяснений и уточнений.\n\n'
-            'Контекст подраздела:\n' + section_ctx
+        scope = (
+            'Ученик сейчас изучает конкретный подраздел курса. Отвечай СТРОГО на основе содержимого '
+            'этого подраздела. Если вопрос ученика к этому подразделу не относится, ответь ровно '
+            f'одной фразой: «{_REFUSAL}» — без объяснений и уточнений.\n\nКонтекст подраздела:\n'
+            + section_ctx
         )
     else:
-        base = (
-            'Ты — ассистент курса по криптографии. Пользователь сейчас не открыл конкретный подраздел. '
-            f'На любой содержательный вопрос отвечай ровно: «{_REFUSAL}».'
+        scope = (
+            'Ученик сейчас не открыл конкретный подраздел. На любой содержательный вопрос ответь '
+            f'ровно: «{_REFUSAL}».'
         )
-    base += (
-        '\n\nУ тебя есть встроенный калькулятор шифра Магма — инструмент magma_cipher. '
-        'Он представляет собой реальный ГОСТ 34.12-2015, исполняемый на сервере курса. '
-        'Если подраздел посвящён шифру Магма (или связанным с ним режимам ECB/CBC/CTR) '
-        'и пользователь просит показать пример, продемонстрировать шифрование/расшифрование, '
-        '«покажи на калькуляторе», «зашифруй слово X» и т.п. — ОБЯЗАТЕЛЬНО вызови magma_cipher. '
-        'Не отказывай со ссылкой на то, что «не можешь показать пример»: калькулятор доступен, '
-        'и демонстрация на нём — это и есть основная форма примеров в этом курсе. '
-        'Не выдумывай результаты шифрования вручную — только через инструмент. '
-        'Не выдумывай шестнадцатеричный ключ: либо передавай key="random" (сервер сгенерирует '
-        'и вернёт криптостойкий ключ), либо вообще опусти параметр key — тогда возьмётся ключ '
-        'из current_playground_state или ключ по умолчанию. '
-        'Для decrypt ВСЕГДА переиспользуй ключ и режим из current_playground_state — иначе '
-        'расшифровка вернёт мусор. Если стейт калькулятора показывает last_result_hex и '
-        'пользователь просит «расшифруй» без явного hex — передавай text="" и серверу хватит. '
-        'После вызова инструмента дай короткий текстовый комментарий к результату.'
+
+    course_overview = (
+        'Структура курса:\n'
+        '  • Раздел 1 — Режимы работы блочных шифров (ГОСТ 34.13-2015): ECB, CBC, CFB, OFB, CTR, MAC.\n'
+        '  • Раздел 2 — Блочный шифр Магма (ГОСТ 34.12-2015, 64-битный блок, 32 раунда сети Фейстеля).\n'
+        '  • Раздел 3 — Блочный шифр Кузнечик (ГОСТ 34.12-2015, 128-битный блок, 10 раундов LSX).\n'
+        'Магма — 8 байт на блок, Кузнечик — 16 байт. Не путай.'
     )
+
+    demo_rules = (
+        'У тебя есть способность наглядно показать ученику шифрование/расшифрование прямо на '
+        'калькуляторе, который открыт у него на странице. Пользуйся ею, когда ученик просит '
+        'продемонстрировать, зашифровать слово, расшифровать обратно — это и есть основная форма '
+        'примеров в курсе.\n\n'
+        'СТРОЖАЙШИЕ ПРАВИЛА для текста, который видит ученик:\n'
+        '  • НИКОГДА не пиши имена внутренних функций, инструментов, параметров — ни в каком виде.\n'
+        '  • НИКОГДА не используй конструкции вида «введи X», «используй команду Y», '
+        '«набери foo(bar=...)», «вызови такую-то функцию». Это не команды для ученика.\n'
+        '  • НИКОГДА не пиши слова: «команда», «функция», «параметр», «API», «вызов», «метод», '
+        '«аргумент», «эндпоинт», «бэкенд», «фронтенд», «сервер», «json».\n'
+        '  • Не выдумывай шестнадцатеричные значения — все криптографические результаты получаются '
+        'через калькулятор; в твоём тексте они появляются только после демонстрации.\n'
+        '  • Не выдумывай ключ. Если ключ нужен и его нет — попроси калькулятор сгенерировать новый '
+        '(внутренне), а ученику просто скажи «сгенерировал случайный 256-битный ключ».\n'
+        '  • Для расшифрования всегда переиспользуй шифр/режим/ключ из текущего состояния калькулятора, '
+        'иначе результат будет мусором.\n\n'
+        'Хорошо: «Сейчас покажу, как Магма зашифрует слово test в режиме ECB. '
+        'Сгенерирую случайный ключ и проведу шифрование.»\n'
+        'Плохо: «Используй демо. Введи demo(text="test", action="encrypt").»'
+    )
+
+    parts = [role, scope, course_overview, demo_rules]
+
     pg_block = _format_playground_state(pg_state)
     if pg_block:
-        base += '\n\n' + pg_block
-    return base
+        parts.append(pg_block)
+
+    return '\n\n'.join(parts)
 
 
 def _call_gigachat(messages, tools=None):
@@ -301,34 +334,59 @@ def _resolve_key(raw_key, pg_state: dict | None) -> tuple[str, str]:
             return pg_key, 'playground'
 
     if cleaned:
-        # модель прислала битый hex — генерируем рабочий ключ, чтобы не падать
         return secrets.token_hex(32), 'random'
 
     return DEFAULT_KEY_HEX, 'default'
 
 
-def _run_magma_tool(args: dict, pg_state: dict | None = None) -> dict:
-    from .api import MODE_MAP, IV_SIZE
+def _resolve_cipher(args: dict, pg_state: dict | None) -> str:
+    cipher = (args.get('cipher') or '').strip().lower()
+    if cipher in ('magma', 'kuznechik'):
+        return cipher
+    if pg_state and isinstance(pg_state, dict):
+        pg_cipher = (pg_state.get('cipher') or '').strip().lower()
+        if pg_cipher in ('magma', 'kuznechik'):
+            return pg_cipher
+    return 'magma'
+
+
+def _iv_size_for(cipher: str, mode: str) -> int:
+    from .api import CIPHER_PARAMS
+    p = CIPHER_PARAMS[cipher]
+    if mode == 'CTR':
+        return p['iv_ctr']
+    if mode in ('CBC', 'CFB', 'OFB'):
+        return p['block_bytes']
+    return 0
+
+
+def _run_cipher_tool(args: dict, pg_state: dict | None = None) -> dict:
+    from .api import MODE_MAP, CIPHER_PARAMS
     import gostcrypto.gostcipher as gc
 
-    text = args.get('text', '')
+    cipher_name = _resolve_cipher(args, pg_state)
+    text = args.get('text', '') or ''
     action = args.get('action', 'encrypt')
-    mode = (args.get('mode') or 'ECB').upper()
+    mode = (args.get('mode') or '').upper()
 
-    # Если decrypt и текст пустой — берём last_result_hex из стейта калькулятора
-    if action == 'decrypt' and not (text or '').strip() and pg_state:
+    # Если decrypt и режим не задан — возьмём из стейта (тот же режим, на котором шифровали)
+    if action == 'decrypt' and not mode and pg_state:
+        pg_mode = (pg_state.get('mode') or '').upper()
+        if pg_mode in MODE_MAP:
+            mode = pg_mode
+    if not mode:
+        mode = 'ECB'
+
+    # Если decrypt и текст пуст — берём last_result_hex
+    if action == 'decrypt' and not text.strip() and pg_state:
         last_hex = (pg_state.get('last_result_hex') or '').strip()
         if last_hex:
             text = last_hex
 
-    # Если decrypt и mode не задан — берём из стейта (тот же режим, что и при шифровании)
-    if action == 'decrypt' and not args.get('mode') and pg_state:
-        pg_mode = (pg_state.get('mode') or '').upper()
-        if pg_mode in ('ECB', 'CBC', 'CTR'):
-            mode = pg_mode
-
     key_hex, key_source = _resolve_key(args.get('key'), pg_state)
 
+    if cipher_name not in CIPHER_PARAMS:
+        return {'error': f'Неподдерживаемый шифр: {cipher_name}'}
     if mode not in MODE_MAP:
         return {'error': f'Неподдерживаемый режим: {mode}'}
     if action not in ('encrypt', 'decrypt'):
@@ -339,15 +397,19 @@ def _run_magma_tool(args: dict, pg_state: dict | None = None) -> dict:
     except ValueError:
         return {'error': 'Ключ должен быть hex-строкой'}
     if len(key) != 32:
-        return {'error': 'Ключ должен быть 256 бит (64 hex-символа)'}
+        return {'error': 'Ключ должен быть 256 бит'}
 
     cipher_kwargs = {}
-    if mode in ('CBC', 'CTR'):
-        cipher_kwargs['init_vect'] = bytearray(IV_SIZE[mode])
-    if mode != 'CTR':
+    iv_len = _iv_size_for(cipher_name, mode)
+    if iv_len:
+        cipher_kwargs['init_vect'] = bytearray(iv_len)
+    if mode in ('ECB', 'CBC'):
         cipher_kwargs['pad_mode'] = gc.PAD_MODE_1
 
-    cipher = gc.new('magma', key, MODE_MAP[mode], **cipher_kwargs)
+    block_bits = CIPHER_PARAMS[cipher_name]['block_bits']
+    block_bytes = CIPHER_PARAMS[cipher_name]['block_bytes']
+
+    cipher = gc.new(cipher_name, key, MODE_MAP[mode], **cipher_kwargs)
 
     if action == 'encrypt':
         plaintext_bytes = bytearray(text.encode('utf-8'))
@@ -355,10 +417,12 @@ def _run_magma_tool(args: dict, pg_state: dict | None = None) -> dict:
         return {
             'result': encrypted.hex(),
             'info': {
+                'cipher': cipher_name,
+                'mode': mode,
+                'block_size_bits': block_bits,
                 'input_size_bytes': len(plaintext_bytes),
                 'output_size_bytes': len(encrypted),
-                'blocks': (len(encrypted) + 7) // 8,
-                'mode': mode,
+                'blocks': max(1, (len(encrypted) + block_bytes - 1) // block_bytes),
                 'key_hex': key_hex,
                 'key_source': key_source,
                 'input_text': text,
@@ -368,7 +432,7 @@ def _run_magma_tool(args: dict, pg_state: dict | None = None) -> dict:
     try:
         ciphertext = bytearray.fromhex(_sanitize_hex(text))
     except ValueError:
-        return {'error': 'Для расшифрования укажите hex-строку'}
+        return {'error': 'Для расшифрования нужна hex-строка'}
     decrypted = cipher.decrypt(ciphertext)
     try:
         decoded = decrypted.rstrip(b'\x00').decode('utf-8')
@@ -377,9 +441,11 @@ def _run_magma_tool(args: dict, pg_state: dict | None = None) -> dict:
     return {
         'result': decoded,
         'info': {
+            'cipher': cipher_name,
+            'mode': mode,
+            'block_size_bits': block_bits,
             'input_size_bytes': len(ciphertext),
             'output_size_bytes': len(decrypted),
-            'mode': mode,
             'key_hex': key_hex,
             'key_source': key_source,
             'input_hex': ciphertext.hex(),
@@ -387,39 +453,83 @@ def _run_magma_tool(args: dict, pg_state: dict | None = None) -> dict:
     }
 
 
-def _magma_steps(args: dict, tool_result: dict):
-    info = tool_result.get('info', {}) if isinstance(tool_result, dict) else {}
-    mode = (info.get('mode') or args.get('mode') or 'ECB').upper()
-    action = args.get('action', 'encrypt')
-    steps = []
+_CIPHER_RU = {'magma': 'Магма', 'kuznechik': 'Кузнечик'}
+
+
+def _cipher_steps(args: dict, tool_result: dict):
+    if not isinstance(tool_result, dict):
+        return []
     if 'error' in tool_result:
         return [{'text': f'Калькулятор вернул ошибку: {tool_result["error"]}'}]
 
-    action_word = 'Шифрую' if action == 'encrypt' else 'Расшифровываю'
-    steps.append({'text': f'{action_word} текст алгоритмом Магма в режиме {mode}.'})
+    info = tool_result.get('info', {})
+    cipher_name = info.get('cipher', 'magma')
+    cipher_ru = _CIPHER_RU.get(cipher_name, cipher_name)
+    mode = (info.get('mode') or 'ECB').upper()
+    action = args.get('action', 'encrypt')
+    block_bits = info.get('block_size_bits', 64)
+    rounds = 32 if cipher_name == 'magma' else 10
 
-    key_hex = info.get('key_hex', '')
+    steps = []
+    action_word = 'Шифрую' if action == 'encrypt' else 'Расшифровываю'
+    steps.append({'text': f'{action_word} текст шифром {cipher_ru} в режиме {mode}.'})
+
     key_source = info.get('key_source', 'default')
+    key_hex = info.get('key_hex', '')
     if key_source == 'random':
-        steps.append({'text': f'Сгенерировал криптостойкий 256-битный ключ: {key_hex}'})
+        steps.append({'text': f'Сгенерирован случайный 256-битный ключ: {key_hex}'})
     elif key_source == 'playground':
-        steps.append({'text': f'Беру ключ из калькулятора (тот же, что использовался ранее): {key_hex}'})
+        steps.append({'text': f'Использую ключ из калькулятора: {key_hex}'})
     elif key_source == 'explicit':
         steps.append({'text': f'Использую заданный 256-битный ключ: {key_hex}'})
     else:
         steps.append({'text': f'Использую ключ по умолчанию: {key_hex}'})
 
-    blocks = info.get('blocks') or max(1, (info.get('input_size_bytes', 0) + 7) // 8)
-    steps.append({'text': f'Разбиваю данные на блоки по 64 бита: всего блоков — {blocks}.'})
+    blocks = info.get('blocks') or 1
+    steps.append({'text': f'Разбиваю данные на блоки по {block_bits} бит: всего блоков — {blocks}.'})
     if mode == 'CBC':
         steps.append({'text': 'Режим CBC: каждый блок XOR-ится с предыдущим шифроблоком, первый — с IV.'})
     elif mode == 'CTR':
-        steps.append({'text': 'Режим CTR: шифрую значения счётчика и XOR-ю их с данными.'})
+        steps.append({'text': 'Режим CTR: шифруются значения счётчика, результат XOR-ится с открытым текстом.'})
+    elif mode == 'CFB':
+        steps.append({'text': 'Режим CFB: шифр применяется к предыдущему шифроблоку, результат XOR-ится с открытым текстом.'})
+    elif mode == 'OFB':
+        steps.append({'text': 'Режим OFB: гамма генерируется независимо и XOR-ится с открытым текстом.'})
     else:
         steps.append({'text': 'Режим ECB: каждый блок шифруется независимо.'})
-    steps.append({'text': 'Выполняю 32 раунда сети Фейстеля для каждого блока.'})
+    steps.append({'text': f'Прогоняю каждый блок через {rounds} раундов {cipher_ru}.'})
     steps.append({'text': f'Готово. Результат: {tool_result.get("result", "")}'})
     return steps
+
+
+# ============= Защита от «протечек» внутренних имён в текст ассистента =============
+
+_LEAK_PATTERNS = [
+    re.compile(r'\b(?:magma_cipher|cipher_demo|' + TOOL_NAME + r')\s*\([^)]*\)', re.I),
+    re.compile(r'\bmagma_cipher\b', re.I),
+    re.compile(r'\bcipher_demo\b', re.I),
+    re.compile(r'\b' + TOOL_NAME + r'\b', re.I),
+    re.compile(r'\b(action|mode|key|cipher)\s*=\s*["\']?[a-zA-Z0-9_]+["\']?', re.I),
+    re.compile(r'\b(вызови|используй|введи|набери)\s+(команду|функцию|метод)\b', re.I),
+    re.compile(r'\bfunction_call\b', re.I),
+    re.compile(r'```[\s\S]*?```'),
+    re.compile(r'`[^`\n]{1,80}`'),
+    re.compile(r'\(\s*[,\s]*\)'),
+]
+
+
+def _sanitize_assistant_text(text: str) -> str:
+    """Удаляет «протечки» имён tool/параметров. На крайний случай — заменяет ответ нейтральной фразой."""
+    if not text:
+        return text
+    cleaned = text
+    for pat in _LEAK_PATTERNS:
+        cleaned = pat.sub('', cleaned)
+    cleaned = re.sub(r'[ \t]{2,}', ' ', cleaned)
+    cleaned = re.sub(r'\n{3,}', '\n\n', cleaned).strip()
+    if not cleaned or len(cleaned) < 8:
+        return 'Сейчас покажу на калькуляторе курса.'
+    return cleaned
 
 
 def answer(message: str, section_id: str, playground_state: dict | None = None):
@@ -430,7 +540,7 @@ def answer(message: str, section_id: str, playground_state: dict | None = None):
         {'role': 'user', 'content': message},
     ]
 
-    response = _call_gigachat(messages, tools=[MAGMA_TOOL])
+    response = _call_gigachat(messages, tools=[CIPHER_TOOL])
     choice = response['choices'][0]['message']
 
     tool_steps = []
@@ -444,14 +554,12 @@ def answer(message: str, section_id: str, playground_state: dict | None = None):
         except json.JSONDecodeError:
             args = {}
 
-        tool_result = _run_magma_tool(args, playground_state)
-        tool_steps = _magma_steps(args, tool_result)
+        tool_result = _run_cipher_tool(args, playground_state)
+        tool_steps = _cipher_steps(args, tool_result)
 
         if 'error' not in tool_result:
             info = tool_result.get('info', {})
             action = args.get('action', 'encrypt')
-            # Для decrypt подставим в калькулятор тот hex, что фактически расшифровывался
-            # (в tool мог быть взят из playground_state.last_result_hex).
             if action == 'decrypt':
                 pg_text = info.get('input_hex') or args.get('text', '') or (
                     (playground_state or {}).get('last_result_hex', '')
@@ -460,6 +568,7 @@ def answer(message: str, section_id: str, playground_state: dict | None = None):
                 pg_text = info.get('input_text') or args.get('text', '')
             playground = {
                 'action': action,
+                'cipher': info.get('cipher', 'magma'),
                 'text': pg_text,
                 'mode': info.get('mode') or (args.get('mode') or 'ECB').upper(),
                 'key': info.get('key_hex') or '',
@@ -473,16 +582,16 @@ def answer(message: str, section_id: str, playground_state: dict | None = None):
         })
         messages.append({
             'role': 'function',
-            'name': fn.get('name', 'magma_cipher'),
+            'name': fn.get('name', TOOL_NAME),
             'content': json.dumps(tool_result, ensure_ascii=False),
         })
 
-        followup = _call_gigachat(messages, tools=[MAGMA_TOOL])
+        followup = _call_gigachat(messages, tools=[CIPHER_TOOL])
         final_text = followup['choices'][0]['message'].get('content', '') or ''
     else:
         final_text = choice.get('content', '') or ''
 
-    final_text = final_text.strip()
+    final_text = _sanitize_assistant_text(final_text.strip())
     used_calculator = bool(tool_steps)
     return {
         'text': final_text,
