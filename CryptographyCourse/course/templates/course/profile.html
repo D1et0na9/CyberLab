@@ -1,34 +1,141 @@
 {% extends "course/base.html" %}
+{% load static %}
 
 {% block title %}Профиль — Криптография{% endblock %}
 
 {% block content %}
-<div class="auth-page">
-    <div class="auth-card">
-        <div class="profile-avatar">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-                <circle cx="12" cy="7" r="4"/>
-            </svg>
-        </div>
-        <h1>{{ user.username }}</h1>
-        <p class="auth-subtitle">Дата регистрации: {{ user.date_joined|date:"d.m.Y" }}</p>
+<div class="profile-page">
+    <div class="profile-grid">
 
-        <div class="profile-stats">
-            <div class="profile-stat">
-                <span class="profile-stat-value">{{ profile.total_sessions }}</span>
-                <span class="profile-stat-label">Сессий</span>
-            </div>
-            <div class="profile-stat">
-                <span class="profile-stat-value">{{ profile.total_time_display }}</span>
-                <span class="profile-stat-label">Время на платформе</span>
-            </div>
-        </div>
+        {# === Левая колонка: исходный профиль === #}
+        <aside class="profile-side">
+            <div class="profile-card">
+                <div class="profile-avatar">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                        <circle cx="12" cy="7" r="4"/>
+                    </svg>
+                </div>
+                <h1>{{ user.username }}</h1>
+                <p class="auth-subtitle">Дата регистрации: {{ user.date_joined|date:"d.m.Y" }}</p>
 
-        <form method="post" action="{% url 'logout' %}">
-            {% csrf_token %}
-            <button type="submit" class="auth-btn auth-btn-outline">Выйти</button>
-        </form>
+                <div class="profile-stats">
+                    <div class="profile-stat">
+                        <span class="profile-stat-value">{{ profile.total_sessions }}</span>
+                        <span class="profile-stat-label">Сессий</span>
+                    </div>
+                    <div class="profile-stat">
+                        <span class="profile-stat-value">{{ profile.total_time_display }}</span>
+                        <span class="profile-stat-label">Время на платформе</span>
+                    </div>
+                </div>
+
+                <form method="post" action="{% url 'logout' %}">
+                    {% csrf_token %}
+                    <button type="submit" class="auth-btn auth-btn-outline">Выйти</button>
+                </form>
+            </div>
+        </aside>
+
+        {# === Правая колонка: инфографика === #}
+        <section class="profile-dashboard">
+
+            {# 1. Pie + Top-3 drivers #}
+            <div class="dash-block">
+                <h3 class="dash-title">Освоение материала</h3>
+                {% if not model_available %}
+                <p class="dash-empty">Модель ещё не обучена. Запусти <code>python manage.py train_progress_model</code>.</p>
+                {% else %}
+                <div class="mastery-row">
+                    <div class="mastery-pie">
+                        <svg class="mastery-svg" viewBox="0 0 100 100" width="160" height="160" aria-hidden="true">
+                            <circle class="mastery-track" cx="50" cy="50" r="42" />
+                            <circle class="mastery-progress" cx="50" cy="50" r="42"
+                                    data-mastery="{{ mastery_pct }}" />
+                        </svg>
+                        <div class="mastery-pct">{{ mastery_pct }}%</div>
+                    </div>
+                    <div class="mastery-drivers">
+                        <div class="dash-subtitle">Что влияет на оценку</div>
+                        {% if top_drivers %}
+                        <ul class="drivers-list">
+                            {% for d in top_drivers %}
+                            <li>
+                                <span class="driver-label">{{ d.label }}</span>
+                                <span class="driver-bar">
+                                    <span class="driver-bar-fill" data-importance="{{ d.importance }}"></span>
+                                </span>
+                                {% if d.relative_position < 0 %}
+                                <span class="driver-arrow driver-arrow-down" title="Ниже среднего">↓</span>
+                                {% else %}
+                                <span class="driver-arrow driver-arrow-up" title="Выше среднего">↑</span>
+                                {% endif %}
+                            </li>
+                            {% endfor %}
+                        </ul>
+                        {% else %}
+                        <p class="dash-empty">Пока недостаточно действий для анализа.</p>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+
+            {# 2. AI usage по неделям #}
+            <div class="dash-block">
+                <h3 class="dash-title">Вопросы ассистенту за 12 недель</h3>
+                <div class="ai-usage-wrap">
+                    <canvas id="aiUsageChart"></canvas>
+                </div>
+            </div>
+
+            {# 3. Activity calendar (GitHub-style) #}
+            <div class="dash-block activity-block">
+                <h3 class="dash-title">Активность за 12 недель</h3>
+                <div class="activity-wrap">
+                    <div id="activityMonths" class="activity-months"></div>
+                    <div class="activity-body">
+                        <div class="activity-days">
+                            <span>Пн</span>
+                            <span></span>
+                            <span>Ср</span>
+                            <span></span>
+                            <span>Пт</span>
+                            <span></span>
+                            <span>Вс</span>
+                        </div>
+                        <div id="activityCalendar" class="activity-calendar"></div>
+                    </div>
+                </div>
+                <div class="activity-legend">
+                    <span>Меньше</span>
+                    <span class="legend-cell level-0"></span>
+                    <span class="legend-cell level-1"></span>
+                    <span class="legend-cell level-2"></span>
+                    <span class="legend-cell level-3"></span>
+                    <span class="legend-cell level-4"></span>
+                    <span>Больше</span>
+                </div>
+                <div id="activityTooltip" class="activity-tooltip" hidden></div>
+            </div>
+
+        </section>
     </div>
 </div>
+
+{# Данные для JS #}
+{{ daily_activity|json_script:"daily-activity-data" }}
+{{ ai_usage|json_script:"ai-usage-data" }}
+{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'course/css/profile.css' %}?v=3">
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="{% static 'course/js/profile.js' %}?v=3"></script>
+<script>
+    window.PROFILE_MASTERY = {{ mastery_pct|default:0 }};
+</script>
 {% endblock %}

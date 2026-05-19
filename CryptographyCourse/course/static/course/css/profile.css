@@ -1,0 +1,249 @@
+/* ===== Профиль: двухколоночный дашборд ===== */
+/* body имеет overflow:hidden и flex-column. Эта секция должна занять всё
+   доступное место под top-header (56px) и скроллиться ВНУТРИ себя при
+   нехватке высоты. */
+.profile-page {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    background: #f9fafb;
+    padding: 24px;
+}
+.profile-grid {
+    max-width: 1280px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 20px;
+    align-items: stretch;
+    min-height: 100%;
+}
+@media (max-width: 900px) {
+    .profile-grid { grid-template-columns: 1fr; }
+}
+
+.profile-side .profile-card {
+    background: #fff;
+    border-radius: 12px;
+    padding: 28px 24px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.08);
+    border: 1px solid #e5e7eb;
+    text-align: center;
+}
+.profile-side h1 {
+    font-size: 22px; font-weight: 700; color: #1a1a2e; margin: 0 0 4px;
+}
+
+/* === Дашборд === */
+.profile-dashboard {
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    gap: 16px;
+    min-height: 0;
+}
+.dash-block {
+    background: #fff;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    padding: 18px 22px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.04);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+.dash-title {
+    font-size: 15px; font-weight: 600; color: #1a1a2e;
+    margin: 0 0 12px;
+}
+.dash-subtitle {
+    font-size: 12px; color: #6b7280; text-transform: uppercase;
+    letter-spacing: .04em; margin-bottom: 10px;
+}
+.dash-empty {
+    color: #6b7280; font-size: 14px; margin: 0;
+}
+.dash-empty code {
+    background: #f3f4f6; padding: 2px 6px; border-radius: 4px;
+    font-size: 12px; color: #ff6b35;
+}
+
+/* === Mastery pie (чистый SVG, без Chart.js) === */
+.mastery-row {
+    display: flex; align-items: center; gap: 28px; flex-wrap: wrap;
+}
+.mastery-pie {
+    position: relative;
+    width: 160px; height: 160px;
+    flex-shrink: 0;
+}
+.mastery-svg {
+    width: 160px; height: 160px;
+    transform: rotate(-90deg);  /* стартовая точка сверху */
+    display: block;
+}
+.mastery-track {
+    fill: none;
+    stroke: #f3f4f6;
+    stroke-width: 12;
+}
+.mastery-progress {
+    fill: none;
+    stroke: #ff6b35;
+    stroke-width: 12;
+    stroke-linecap: round;
+    /* circumference 2*pi*42 = 263.89 */
+    stroke-dasharray: 263.89;
+    stroke-dashoffset: 263.89;  /* старт: пусто, JS уменьшит */
+    transition: stroke-dashoffset 1s ease-out;
+}
+.mastery-pct {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 28px; font-weight: 700; color: #1a1a2e;
+    pointer-events: none;
+    line-height: 1;
+}
+.mastery-drivers {
+    flex: 1; min-width: 200px;
+}
+.drivers-list {
+    list-style: none; padding: 0; margin: 0;
+    display: flex; flex-direction: column; gap: 8px;
+}
+.drivers-list li {
+    display: grid;
+    grid-template-columns: 1fr 80px auto;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px; color: #374151;
+}
+.driver-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.driver-bar {
+    display: inline-block; width: 80px; height: 6px;
+    background: #f3f4f6; border-radius: 3px; overflow: hidden;
+}
+.driver-bar-fill {
+    display: block; height: 100%;
+    background: linear-gradient(90deg, #ff6b35, #f7c948);
+    width: 0;
+    transition: width .4s ease;
+}
+.driver-arrow {
+    font-weight: 700; font-size: 14px;
+}
+.driver-arrow-up { color: #16a34a; }
+.driver-arrow-down { color: #ef4444; }
+
+/* === AI usage chart ===
+   Фиксируем высоту через CSS, чтобы Chart.js не ресайзил бесконечно. */
+.ai-usage-wrap {
+    position: relative;
+    height: 140px;
+    width: 100%;
+}
+.ai-usage-wrap canvas {
+    width: 100% !important;
+    height: 100% !important;
+    display: block;
+}
+
+/* === Activity calendar (GitHub-style) ===
+   Размеры ячеек ФИКСИРОВАННЫЕ — иначе при resize окна они «сливаются». */
+.activity-block { min-height: 0; }
+.activity-wrap {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+    overflow-x: auto;
+}
+/* Подписи месяцев. JS вычисляет позиции через grid-column. */
+.activity-months {
+    display: grid;
+    grid-template-columns: 28px repeat(12, 14px);
+    column-gap: 3px;
+    margin-bottom: 4px;
+    font-size: 11px;
+    color: #6b7280;
+    height: 14px;
+    line-height: 14px;
+}
+.activity-months span {
+    grid-row: 1;
+    white-space: nowrap;
+    overflow: visible;
+}
+.activity-body {
+    display: grid;
+    grid-template-columns: 28px 1fr;
+    column-gap: 6px;
+}
+.activity-days {
+    display: grid;
+    grid-template-rows: repeat(7, 14px);
+    row-gap: 3px;
+    font-size: 10px;
+    color: #6b7280;
+    line-height: 14px;
+}
+.activity-calendar {
+    display: grid;
+    grid-template-columns: repeat(12, 14px);
+    grid-template-rows: repeat(7, 14px);
+    grid-auto-flow: column;
+    gap: 3px;
+}
+.activity-cell {
+    width: 14px; height: 14px;
+    border-radius: 2px;
+    background: #ebedf0;
+    cursor: default;
+    transition: filter .12s ease;
+}
+.activity-cell:hover { filter: brightness(0.92); outline: 1px solid #1a1a2e; }
+.activity-cell.level-0 { background: #ebedf0; }
+.activity-cell.level-1 { background: #ffd9c4; }
+.activity-cell.level-2 { background: #ffae85; }
+.activity-cell.level-3 { background: #ff7d3f; }
+.activity-cell.level-4 { background: #ff6b35; }
+.activity-cell-future { visibility: hidden; }
+
+.activity-legend {
+    display: flex; align-items: center; gap: 4px;
+    margin-top: 12px;
+    font-size: 11px; color: #6b7280;
+}
+.activity-legend > span:first-child,
+.activity-legend > span:last-child {
+    margin: 0 4px;
+}
+.legend-cell {
+    width: 12px; height: 12px; border-radius: 2px; display: inline-block;
+}
+.legend-cell.level-0 { background: #ebedf0; }
+.legend-cell.level-1 { background: #ffd9c4; }
+.legend-cell.level-2 { background: #ffae85; }
+.legend-cell.level-3 { background: #ff7d3f; }
+.legend-cell.level-4 { background: #ff6b35; }
+
+/* Кастомный тултип в GitHub-стиле */
+.activity-tooltip {
+    position: fixed;
+    background: #1a1a2e;
+    color: #fff;
+    font-size: 12px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    pointer-events: none;
+    z-index: 1000;
+    white-space: nowrap;
+    box-shadow: 0 4px 12px rgba(0,0,0,.18);
+}
+.activity-tooltip::after {
+    content: '';
+    position: absolute;
+    top: 100%; left: 50%;
+    transform: translateX(-50%);
+    border: 5px solid transparent;
+    border-top-color: #1a1a2e;
+}

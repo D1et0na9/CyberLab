@@ -166,7 +166,7 @@ def events_api(request):
 
     events = data if isinstance(data, list) else [data]
 
-    from .models import LearningEvent, UserProfile
+    from .models import LearningEvent, LearnerProfile
 
     valid_types = {t[0] for t in LearningEvent.EVENT_TYPES}
     objects = []
@@ -185,7 +185,7 @@ def events_api(request):
         LearningEvent.objects.bulk_create(objects)
 
     # Обновляем агрегаты профиля
-    profile, _ = UserProfile.objects.get_or_create(user=request.user)
+    profile, _ = LearnerProfile.objects.get_or_create(user=request.user)
     profile.last_visit = timezone.now()
 
     for event in events:

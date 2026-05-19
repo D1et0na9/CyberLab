@@ -26,6 +26,43 @@ _token_lock = threading.Lock()
 _token_cache = {'access_token': None, 'expires_at': 0}
 
 
+_TRANSIENT_NETWORK_EXCEPTIONS = (
+    ssl.SSLEOFError,
+    ssl.SSLZeroReturnError,
+    TimeoutError,
+)
+
+
+def _is_transient_urlerror(exc: urllib.error.URLError) -> bool:
+    reason = getattr(exc, 'reason', None)
+    if isinstance(reason, _TRANSIENT_NETWORK_EXCEPTIONS):
+        return True
+    if isinstance(reason, OSError):
+        # ECONNRESET / ECONNABORTED / network unreachable
+        return True
+    return False
+
+
+def _urlopen_with_retry(req, *, timeout, attempts=3, backoff=0.7):
+    last_exc = None
+    for i in range(attempts):
+        try:
+            return urllib.request.urlopen(req, context=_ssl_context(), timeout=timeout)
+        except urllib.error.HTTPError:
+            raise  # HTTP-ошибки не ретраим — это уже ответ сервера
+        except urllib.error.URLError as exc:
+            if not _is_transient_urlerror(exc) or i == attempts - 1:
+                raise
+            last_exc = exc
+        except _TRANSIENT_NETWORK_EXCEPTIONS as exc:
+            if i == attempts - 1:
+                raise
+            last_exc = exc
+        time.sleep(backoff * (2 ** i))
+    if last_exc:
+        raise last_exc
+
+
 def _ssl_context():
     ca_bundle = getattr(settings, 'GIGACHAT_CA_BUNDLE', None)
     if ca_bundle and os.path.exists(ca_bundle):
@@ -37,9 +74,14 @@ def _ssl_context():
 
 
 def _auth_key():
-    key = os.environ.get('GIGACHAT_AUTH_KEY') or getattr(settings, 'GIGACHAT_AUTH_KEY', None)
+    key = (
+        os.environ.get('GIGACHAT_AUTH_KEY_COURSE')
+        or os.environ.get('GIGACHAT_AUTH_KEY')
+        or getattr(settings, 'GIGACHAT_AUTH_KEY_COURSE', None)
+        or getattr(settings, 'GIGACHAT_AUTH_KEY', None)
+    )
     if not key:
-        raise RuntimeError('GIGACHAT_AUTH_KEY не задан в окружении')
+        raise RuntimeError('GIGACHAT_AUTH_KEY_COURSE не задан в окружении')
     return key
 
 
@@ -61,7 +103,7 @@ def _get_access_token():
                 'Authorization': f'Basic {_auth_key()}',
             },
         )
-        with urllib.request.urlopen(req, context=_ssl_context(), timeout=20) as resp:
+        with _urlopen_with_retry(req, timeout=20) as resp:
             payload = json.loads(resp.read().decode('utf-8'))
 
         _token_cache['access_token'] = payload['access_token']
@@ -300,10 +342,15 @@ def _call_gigachat(messages, tools=None):
         },
     )
     try:
-        with urllib.request.urlopen(req, context=_ssl_context(), timeout=60) as resp:
+        with _urlopen_with_retry(req, timeout=60) as resp:
             return json.loads(resp.read().decode('utf-8'))
     except urllib.error.HTTPError as e:
         detail = e.read().decode('utf-8', errors='replace')
+        # Если сервер отверг токен — сбросим кэш, чтобы следующий вызов получил новый
+        if e.code in (401, 403):
+            with _token_lock:
+                _token_cache['access_token'] = None
+                _token_cache['expires_at'] = 0
         raise RuntimeError(f'GigaChat HTTP {e.code}: {detail}') from e
 
 

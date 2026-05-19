@@ -117,7 +117,7 @@ const MagmaPlayground = (function () {
         state.action = action;
 
         try {
-            const resp = await fetch('/api/cipher/', {
+            const resp = await fetch(window.COURSE_URLS.cipherUniversal, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ cipher: cipher, text: text, key: key, mode: mode, action: action }),

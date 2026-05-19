@@ -127,5 +127,5 @@ LOGIN_URL = '/login/'
 LOGIN_REDIRECT_URL = '/'
 
 # GigaChat
-GIGACHAT_AUTH_KEY = os.environ.get('GIGACHAT_AUTH_KEY', '')
+GIGACHAT_AUTH_KEY_COURSE = os.environ.get('GIGACHAT_AUTH_KEY_COURSE') or os.environ.get('GIGACHAT_AUTH_KEY', '')
 GIGACHAT_CA_BUNDLE = os.environ.get('GIGACHAT_CA_BUNDLE', '')

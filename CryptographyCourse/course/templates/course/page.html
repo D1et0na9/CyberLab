@@ -289,7 +289,7 @@
             const typing = addTyping();
 
             try {
-                const resp = await fetch('/api/chat/', {
+                const resp = await fetch(window.COURSE_URLS.chat, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',

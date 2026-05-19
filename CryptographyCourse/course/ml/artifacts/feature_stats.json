@@ -1,0 +1,72 @@
+{
+  "feature_order": [
+    "avg_section_time",
+    "avg_scroll_depth",
+    "linearity_score",
+    "revisit_ratio",
+    "playground_runs",
+    "mode_diversity",
+    "key_change_rate",
+    "encrypt_decrypt_pairs",
+    "question_count",
+    "question_context_rate",
+    "question_depth",
+    "session_regularity",
+    "total_time_hours"
+  ],
+  "medians": {
+    "avg_section_time": 133.3806105610561,
+    "avg_scroll_depth": 87.63781014023732,
+    "linearity_score": 0.8464646464646465,
+    "revisit_ratio": 0.9679135209334249,
+    "playground_runs": 23.0,
+    "mode_diversity": 3.0,
+    "key_change_rate": 0.6407624633431085,
+    "encrypt_decrypt_pairs": 5.0,
+    "question_count": 96.0,
+    "question_context_rate": 0.8402423469387755,
+    "question_depth": 0.8213336141748366,
+    "session_regularity": 0.6308811482698766,
+    "total_time_hours": 4.3509722222222225
+  },
+  "scales": {
+    "avg_section_time": 126.26229508196721,
+    "avg_scroll_depth": 76.74285714285715,
+    "linearity_score": 1.0,
+    "revisit_ratio": 0.9210526315789473,
+    "playground_runs": 13.0,
+    "mode_diversity": 3.0,
+    "key_change_rate": 0.6521739130434783,
+    "encrypt_decrypt_pairs": 3.0,
+    "question_count": 67.0,
+    "question_context_rate": 0.865979381443299,
+    "question_depth": 0.7783411949685535,
+    "session_regularity": 0.7399920956395594,
+    "total_time_hours": 1.8883333333333334
+  },
+  "feature_importances": {
+    "avg_section_time": 0.0021872883668056383,
+    "avg_scroll_depth": 0.041405062126024135,
+    "linearity_score": 0.001328519743617541,
+    "revisit_ratio": 0.10440661581756407,
+    "playground_runs": 0.4505283297845951,
+    "mode_diversity": 0.0013914777036587234,
+    "key_change_rate": 0.006368974652605489,
+    "encrypt_decrypt_pairs": 0.1496279448968597,
+    "question_count": 0.15666587947118274,
+    "question_context_rate": 0.0007045470347557109,
+    "question_depth": 0.04294034511285682,
+    "session_regularity": 0.0017708830088633185,
+    "total_time_hours": 0.040674132280611015
+  },
+  "training_size": 167,
+  "archetype_counts": {
+    "casual": 84,
+    "excellent": 16,
+    "dropout": 25,
+    "engaged": 42
+  },
+  "target_mean": 0.2118164112881894,
+  "target_std": 0.1793975247136814,
+  "train_r2": 0.9999686017285307
+}

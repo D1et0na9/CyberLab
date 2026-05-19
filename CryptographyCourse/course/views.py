@@ -5,7 +5,8 @@ from django.contrib.auth.forms import AuthenticationForm
 
 from .content import SECTIONS
 from .forms import RegisterForm
-from .models import UserProfile
+from .models import LearnerProfile
+from .ml.progress import assess
 
 
 def course_page(request):
@@ -19,7 +20,7 @@ def register_view(request):
         form = RegisterForm(request.POST)
         if form.is_valid():
             user = form.save()
-            UserProfile.objects.create(user=user)
+            LearnerProfile.objects.create(user=user)
             login(request, user)
             return redirect('course_page')
     else:
@@ -49,5 +50,14 @@ def logout_view(request):
 
 @login_required
 def profile_view(request):
-    profile, _ = UserProfile.objects.get_or_create(user=request.user)
-    return render(request, 'course/profile.html', {'profile': profile})
+    profile, _ = LearnerProfile.objects.get_or_create(user=request.user)
+    report = assess(request.user)
+    context = {
+        'profile': profile,
+        'mastery_pct': report.mastery_pct,
+        'top_drivers': report.top_drivers,
+        'model_available': report.model_available,
+        'daily_activity': report.daily_activity,
+        'ai_usage': report.ai_usage_weeks,
+    }
+    return render(request, 'course/profile.html', context)

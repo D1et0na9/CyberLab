@@ -12,8 +12,9 @@
     {% block extra_css %}{% endblock %}
 </head>
 <body>
+    {% block course_header %}
     <header class="top-header">
-        <a class="top-header-brand" href="/">
+        <a class="top-header-brand" href="{% url 'course_page' %}">
             <div class="brand-icon">C</div>
             <span>Криптография</span>
         </a>
@@ -31,6 +32,7 @@
             {% endif %}
         </nav>
     </header>
+    {% endblock course_header %}
 
     {% block content %}{% endblock %}
 
@@ -38,6 +40,12 @@
         window.CSRF_TOKEN = '{{ csrf_token }}';
         window.IS_AUTHENTICATED = {% if user.is_authenticated %}true{% else %}false{% endif %};
         window.currentSection = null;
+        window.COURSE_URLS = {
+            cipher: '{% url "magma_api" %}',
+            cipherUniversal: '{% url "cipher_api" %}',
+            events: '{% url "events_api" %}',
+            chat: '{% url "chat_api" %}'
+        };
     </script>
 
     {% block extra_js %}{% endblock %}
@@ -45,7 +53,7 @@
     {% if user.is_authenticated %}
     <script>
     (function() {
-        var EVENTS_URL = '/api/events/';
+        var EVENTS_URL = window.COURSE_URLS.events;
         var queue = [];
         var sessionStart = Date.now();
         var currentSection = null;
