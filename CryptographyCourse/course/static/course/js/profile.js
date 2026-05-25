@@ -139,4 +139,36 @@
         var pct = Math.min(100, Math.max(4, v * 200));
         requestAnimationFrame(function () { el.style.width = pct + '%'; });
     });
+
+    // === Радар по 4 категориям ===
+    // Порядок осей по часовой стрелке от верха: top, right, bottom, left.
+    // Координаты: top=(0,-r), right=(r,0), bottom=(0,r), left=(-r,0).
+    var radar = document.querySelector('.radar-area');
+    if (radar) {
+        var raw = radar.getAttribute('data-scores') || '';
+        var scores = raw.split(',').map(function (x) { return parseFloat(x) || 0; });
+        // Радиус радара 100 (viewBox -110..110)
+        var R = 100;
+        var dirs = [
+            [0, -1],  // top
+            [1, 0],   // right
+            [0, 1],   // bottom
+            [-1, 0],  // left
+        ];
+        var pts = scores.slice(0, 4).map(function (s, i) {
+            var r = Math.max(0.05, Math.min(1, s)) * R;
+            return (dirs[i][0] * r) + ',' + (dirs[i][1] * r);
+        });
+        // requestAnimationFrame чтобы transition сработал от 0,0
+        requestAnimationFrame(function () {
+            radar.setAttribute('points', pts.join(' '));
+        });
+    }
+
+    // === DoW bars (распределение по дням недели) ===
+    document.querySelectorAll('.dow-fill[data-ratio]').forEach(function (el) {
+        var r = parseFloat(el.getAttribute('data-ratio')) || 0;
+        var pct = Math.max(2, r * 100);
+        requestAnimationFrame(function () { el.style.height = pct + '%'; });
+    });
 })();

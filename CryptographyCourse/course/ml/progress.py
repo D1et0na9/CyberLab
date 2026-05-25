@@ -43,6 +43,9 @@ class ProgressReport:
     top_drivers: list[dict] = field(default_factory=list)
     daily_activity: list[dict] = field(default_factory=list)   # 84 дня
     ai_usage_weeks: list[dict] = field(default_factory=list)   # 12 недель
+    category_scores: list[dict] = field(default_factory=list)  # 4 категории
+    activity_stats: dict = field(default_factory=dict)         # streak/best/avg
+    dow_distribution: list[dict] = field(default_factory=list) # активность по дням недели
     feature_values: dict = field(default_factory=dict)
     model_available: bool = True
 
@@ -72,21 +75,26 @@ def assess(user, now: datetime | None = None) -> ProgressReport:
     data = load_user_data(user)
     features = extract_features(data)
 
+    daily = _daily_activity(data, now)
     model, stats = _load()
     if model is None:
         return ProgressReport(
             mastery_pct=0,
             model_available=False,
-            daily_activity=_daily_activity(data, now),
+            daily_activity=daily,
             ai_usage_weeks=_ai_usage_weeks(data, now),
+            activity_stats=_activity_stats(daily, now),
+            dow_distribution=_dow_distribution(daily),
             feature_values=features,
         )
 
     if not data.events:
         return ProgressReport(
             mastery_pct=0,
-            daily_activity=_daily_activity(data, now),
+            daily_activity=daily,
             ai_usage_weeks=_ai_usage_weeks(data, now),
+            activity_stats=_activity_stats(daily, now),
+            dow_distribution=_dow_distribution(daily),
             feature_values=features,
         )
 
@@ -97,8 +105,11 @@ def assess(user, now: datetime | None = None) -> ProgressReport:
     return ProgressReport(
         mastery_pct=mastery_pct,
         top_drivers=_compute_top_drivers(features, stats),
-        daily_activity=_daily_activity(data, now),
+        daily_activity=daily,
         ai_usage_weeks=_ai_usage_weeks(data, now),
+        category_scores=_compute_category_scores(features, stats),
+        activity_stats=_activity_stats(daily, now),
+        dow_distribution=_dow_distribution(daily),
         feature_values=features,
     )
 
@@ -194,4 +205,82 @@ def _ai_usage_weeks(data, now: datetime) -> list[dict]:
     return [
         {'week_start': weeks_start[i].isoformat(), 'questions': counts[i]}
         for i in range(12)
+    ]
+
+
+# --- 4 категории метрик (соответствуют CyberLab_Метрики_обучения.txt) -----
+CATEGORY_FEATURES = {
+    'Контент':    ['avg_section_time', 'avg_scroll_depth', 'linearity_score', 'revisit_ratio'],
+    'Playground': ['playground_runs', 'mode_diversity', 'key_change_rate', 'encrypt_decrypt_pairs'],
+    'AI-помощь':  ['question_count', 'question_context_rate', 'question_depth'],
+    'Поведение':  ['session_regularity', 'total_time_hours'],
+}
+
+
+def _compute_category_scores(features: dict, stats: dict) -> list[dict]:
+    """Для каждой категории — средняя нормализованная сила фичей в ней.
+    Нормализация = clamp(value / median_excellent, 0, 1.2). Значит:
+    100% = ученик в среднем достиг медианы excellent по фичам категории."""
+    medians = stats['medians']
+    out = []
+    for cat_name, keys in CATEGORY_FEATURES.items():
+        ratios = []
+        for k in keys:
+            ref = medians[k] if medians[k] > 1e-6 else 1.0
+            r = features[k] / ref
+            ratios.append(max(0.0, min(1.2, r)))
+        score = sum(ratios) / len(ratios) if ratios else 0.0
+        out.append({
+            'category': cat_name,
+            'score': round(min(1.0, score), 3),  # для радара клипаем в [0,1]
+            'pct': int(round(min(1.0, score) * 100)),
+        })
+    return out
+
+
+def _activity_stats(daily: list[dict], now: datetime) -> dict:
+    """Карточки статистики: streak, активные дни, лучший день, среднее время."""
+    today = now.date()
+    real_days = [d for d in daily if d['level'] >= 0]
+    active_days = [d for d in real_days if d['seconds'] > 0]
+    total_secs = sum(d['seconds'] for d in real_days)
+
+    # Текущий streak = подряд активных дней, считая от сегодня назад.
+    streak = 0
+    for d in reversed(real_days):
+        if d['seconds'] > 0:
+            streak += 1
+        else:
+            # Допускаем что сегодня ещё может не быть активности
+            if d['date'] == today.isoformat() and streak == 0:
+                continue
+            break
+
+    best = max(real_days, key=lambda d: d['seconds']) if real_days else None
+    avg_active_min = (total_secs / 60 / len(active_days)) if active_days else 0
+
+    return {
+        'streak': streak,
+        'active_days': len(active_days),
+        'total_days': len(real_days),
+        'best_day_minutes': int(round(best['seconds'] / 60)) if best and best['seconds'] else 0,
+        'best_day_date': best['date'] if best and best['seconds'] else '',
+        'avg_active_minutes': int(round(avg_active_min)),
+    }
+
+
+def _dow_distribution(daily: list[dict]) -> list[dict]:
+    """Сумма времени активности по дням недели (Пн..Вс).
+    Возвращает 7 точек, нормализованных к максимуму (0..1) для отрисовки баров."""
+    labels = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+    # daily[0] это Пн по нашему построению (84 ячейки, понедельник 11 недель назад).
+    sums = [0] * 7
+    for i, d in enumerate(daily):
+        if d['level'] < 0:
+            continue
+        sums[i % 7] += d['seconds']
+    max_s = max(sums) or 1
+    return [
+        {'label': labels[i], 'seconds': sums[i], 'ratio': round(sums[i] / max_s, 3)}
+        for i in range(7)
     ]

@@ -59,5 +59,8 @@ def profile_view(request):
         'model_available': report.model_available,
         'daily_activity': report.daily_activity,
         'ai_usage': report.ai_usage_weeks,
+        'category_scores': report.category_scores,
+        'activity_stats': report.activity_stats,
+        'dow_distribution': report.dow_distribution,
     }
     return render(request, 'course/profile.html', context)
